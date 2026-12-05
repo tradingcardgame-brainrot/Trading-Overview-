@@ -1,0 +1,329 @@
+import { DataFeed, isUS } from './datafeed.js';
+import { Chart, fmt } from './chart.js';
+import { build } from './core/scoring.js';
+import { calibrate } from './core/calibration.js';
+import { analyze, DEFAULT_CFG } from './core/analyze.js';
+import { COMP_LABEL } from './core/scoring.js';
+import { PATTERN_INFO } from './core/patterns.js';
+import { scoreFundamentals } from './core/fundamentals.js';
+import { G, Y, R, scoreColor, rrColor, ageColor, edgeColor, compColor, patternColor } from './core/colors.js';
+
+// ---------- Einstellungen & Zustand ----------
+const LS = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } };
+const SAVE = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+const defaultRepo = () => {
+  const h = location.hostname, seg = location.pathname.split('/').filter(Boolean)[0];
+  return h.endsWith('.github.io') && seg ? `${h.split('.')[0]}/${seg}` : '';
+};
+const S = { tdKey: '', fhKey: '', demo: false, pollMin: 3, spreadPct: 1.0, leverage: 10, maxLeverage: 20, signalMinScore: 25,
+  colorMode: 'ampel', repo: defaultRepo(), ...LS('tr_settings', {}) };
+if (!S.repo) S.repo = defaultRepo();
+let favs = LS('tr_favs', []);
+let gridSyms = LS('tr_grid', []);
+const MAX = 4;
+const panels = new Map(); // sym -> {el, chart, res, cal, built, dirty, calAt}
+const fundCache = new Map();
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const cls = (c) => (c === G ? 'g' : c === R ? 'r' : 'y');
+const pct = (x, d = 0) => (x == null || !isFinite(x) ? '–' : (x * 100).toFixed(d) + ' %');
+
+const cfg = (sym) => ({ ...DEFAULT_CFG, spreadPct: +S.spreadPct, leverage: +S.leverage, maxLeverage: +S.maxLeverage,
+  signalMinScore: +S.signalMinScore, fundScore: fundCache.get(sym)?.score || 0 });
+
+function status(msg, kind = '') { const el = $('#status'); el.textContent = msg; el.className = 'status ' + kind; }
+const feed = new DataFeed(() => S, (sym) => { const p = panels.get(sym); if (p) p.dirty = true; }, status);
+
+// ---------- Navigation ----------
+document.querySelectorAll('nav button').forEach((b) => b.addEventListener('click', () => showView(b.dataset.view)));
+function showView(v) {
+  document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('active', b.dataset.view === v));
+  document.querySelectorAll('.view').forEach((s) => s.classList.toggle('active', s.id === 'view-' + v));
+  if (v === 'scan') loadScan();
+  if (v === 'paper') loadPaper();
+  if (v === 'settings') fillSettings();
+  if (v === 'live') panels.forEach((p) => p.chart.draw());
+}
+
+// ---------- Schnell-Einstellungen (Spread / Hebel / Farben) ----------
+$('#qSpread').value = S.spreadPct; $('#qLev').value = S.leverage; $('#qColors').textContent = S.colorMode === 'ampel' ? 'Ampel' : 'Klassisch';
+$('#qSpread').addEventListener('change', (e) => { S.spreadPct = Math.max(0, +e.target.value || 0); saveSettings(); recalibrateAll(); });
+$('#qLev').addEventListener('change', (e) => { S.leverage = +e.target.value; saveSettings(); recalibrateAll(); });
+$('#qColors').addEventListener('click', () => {
+  S.colorMode = S.colorMode === 'ampel' ? 'classic' : 'ampel'; $('#qColors').textContent = S.colorMode === 'ampel' ? 'Ampel' : 'Klassisch';
+  saveSettings(); panels.forEach((p) => p.res && p.chart.set(p.res, S.colorMode));
+});
+function saveSettings() { SAVE('tr_settings', S); }
+function recalibrateAll() { panels.forEach((p, sym) => { p.cal = null; compute(sym); }); status(`Spread ${S.spreadPct} % / Hebel ${S.leverage}x übernommen – Backtests neu berechnet`, 'ok'); }
+
+// ---------- Aktienauswahl, Raster, Favoriten ----------
+$('#addForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const sym = $('#symInput').value.trim().toUpperCase().split(/\s/)[0];
+  if (sym) addSymbol(sym);
+  $('#symInput').value = '';
+});
+function addSymbol(sym) {
+  if (panels.has(sym)) { status(`${sym} ist schon offen`); return; }
+  if (panels.size >= MAX) { status(`Maximal ${MAX} Charts – erst einen schließen (✕)`, 'warn'); return; }
+  gridSyms = [...gridSyms.filter((s) => s !== sym), sym].slice(-MAX); SAVE('tr_grid', gridSyms);
+  createPanel(sym); layout(); renderFavs();
+}
+function removeSymbol(sym) {
+  const p = panels.get(sym); if (!p) return;
+  p.el.remove(); panels.delete(sym); feed.remove(sym);
+  gridSyms = gridSyms.filter((s) => s !== sym); SAVE('tr_grid', gridSyms); layout(); renderFavs();
+}
+function toggleFav(sym) {
+  favs = favs.includes(sym) ? favs.filter((s) => s !== sym) : [...favs, sym]; SAVE('tr_favs', favs);
+  renderFavs(); panels.forEach((p, s) => header(s));
+}
+function renderFavs() {
+  const bar = $('#favBar');
+  bar.innerHTML = favs.length ? '' : '<span class="muted small">★ antippen, um Aktien zu favorisieren</span>';
+  for (const s of favs) {
+    const b = document.createElement('button');
+    b.className = 'chip' + (panels.has(s) ? ' on' : ''); b.textContent = '★ ' + s;
+    b.onclick = () => (panels.has(s) ? removeSymbol(s) : addSymbol(s));
+    bar.appendChild(b);
+  }
+}
+function layout() {
+  const n = panels.size, g = $('#grid');
+  g.className = 'grid ' + (n <= 1 ? 'n1' : n === 2 ? 'n2' : 'n4');
+  $('#emptyHint').style.display = n ? 'none' : '';
+  requestAnimationFrame(() => panels.forEach((p) => p.chart.draw()));
+}
+
+function createPanel(sym) {
+  const el = document.createElement('div');
+  el.className = 'panel';
+  el.innerHTML = `<div class="ph"></div><div class="cwrap"><canvas class="chart"></canvas>
+    <div class="zoom"><button data-z="out">−</button><button data-z="in">+</button></div></div>`;
+  $('#grid').appendChild(el);
+  const chart = new Chart(el.querySelector('canvas'));
+  el.querySelector('[data-z=in]').onclick = () => chart.zoom(1 / 1.4);
+  el.querySelector('[data-z=out]').onclick = () => chart.zoom(1.4);
+  const p = { el, chart, res: null, cal: null, dirty: false, loading: true, error: null };
+  panels.set(sym, p);
+  header(sym);
+  loadFundamentals(sym).finally(() => feed.load(sym).then(() => { p.loading = false; compute(sym); })
+    .catch((err) => { p.loading = false; p.error = err.message || String(err); header(sym); }));
+}
+
+async function loadFundamentals(sym) {
+  if (fundCache.has(sym)) return;
+  try { const r = await fetch(`data/fundamentals/${encodeURIComponent(sym)}.json`); if (r.ok) fundCache.set(sym, scoreFundamentals(await r.json())); } catch {}
+}
+
+function compute(sym) {
+  const p = panels.get(sym), e = feed.get(sym);
+  if (!p || !e) return;
+  const c = cfg(sym);
+  const t0 = performance.now();
+  const built = build(e.bars, e.daily, c);
+  if (!p.cal || Date.now() - p.calAt > 30 * 60e3) { p.cal = calibrate(built, c); p.calAt = Date.now(); }
+  const res = analyze(e.bars, e.daily, c, p.cal, built);
+  res.calibrationFull = p.cal; res.cfgLeverage = +S.leverage; res.source = e.source; res.snapshotTime = e.snapshotTime;
+  p.res = res; p.dirty = false;
+  p.chart.set(res, S.colorMode);
+  header(sym);
+  p.ms = performance.now() - t0;
+}
+
+function header(sym) {
+  const p = panels.get(sym); if (!p) return;
+  const h = p.el.querySelector('.ph'), r = p.res;
+  const icons = `<span class="icons"><button class="${favs.includes(sym) ? 'fav-on' : ''}" data-a="fav" title="Favorit">★</button>
+    <button data-a="info" title="Details">ⓘ</button><button data-a="close" title="Schließen">✕</button></span>`;
+  if (!r) {
+    h.innerHTML = `<div class="r1"><span class="sym">${esc(sym)}</span>${icons}</div>`;
+    p.el.querySelector('.cwrap').style.display = p.error ? 'none' : '';
+    let m = p.el.querySelector('.msg');
+    if (!m) { m = document.createElement('div'); p.el.appendChild(m); }
+    m.className = 'msg' + (p.error ? ' err' : ''); m.textContent = p.error || 'Lade Kursdaten …';
+  } else {
+    p.el.querySelector('.msg')?.remove(); p.el.querySelector('.cwrap').style.display = '';
+    const ci = r.calibration, dir = r.direction > 0 ? 'LONG' : r.direction < 0 ? 'SHORT' : 'NEUTRAL';
+    const src = r.source === 'live' ? ['live', 'LIVE'] : r.source === 'demo' ? ['', 'DEMO'] : r.source === 'snapshot' ? ['delayed', 'verzögert'] : ['', 'Twelve Data'];
+    const ageC = ageColor(r.ageMin);
+    const best = r.lev.find((x) => x.leverage === +S.leverage);
+    h.innerHTML = `<div class="r1"><span class="sym">${esc(sym)}</span><span class="px">${fmt(r.price)}</span>
+      <span class="badge ${ageC === R ? 'stale' : src[0]}">${src[1]}${ageC === R ? ' · alt' : ''}</span>${icons}</div>
+      <div class="r2"><span class="ampel"><span class="dot ${cls(r.ampel.color)}"></span>${dir} · ${esc(r.ampel.text)}</span></div>
+      <div class="r2 kv">Score <b class="${cls(scoreColor(r.score))}">${r.score > 0 ? '+' : ''}${r.score.toFixed(0)}</b>
+      <span class="opt">· Treffer</span> <b class="${cls(edgeColor(ci))}">${ci.hitRate != null ? pct(ci.hitRate) : '–'}</b>
+      Ø <b class="${cls(edgeColor(ci))}">${ci.avgR != null ? (ci.avgR > 0 ? '+' : '') + ci.avgR.toFixed(2) + ' R' : esc(ci.status)}</b>
+      · CRV <b class="${cls(rrColor(r.plan.rr))}">${r.plan.rr.toFixed(2)}</b>
+      <span class="opt">· ${S.leverage}x <b class="${best && best.ok ? 'g' : 'r'}">${best && best.ok ? '✓' : '✗ KO'}</b></span></div>`;
+  }
+  h.querySelector('[data-a=fav]').onclick = () => toggleFav(sym);
+  h.querySelector('[data-a=close]').onclick = () => removeSymbol(sym);
+  h.querySelector('[data-a=info]').onclick = () => p.res && openSheet(sym);
+}
+
+// ---------- Detail-Ansicht ----------
+function bar(v, D) {
+  const w = Math.abs(v) * 45, left = v >= 0 ? 45 : 45 - w;
+  return `<span class="bar"><i style="left:${left}px;width:${w}px;background:${compColor(v, D)}"></i></span> <span class="${cls(compColor(v, D))}">${v >= 0 ? '+' : ''}${v.toFixed(2)}</span>`;
+}
+function openSheet(sym) {
+  const r = panels.get(sym).res, cal = r.calibrationFull, ci = r.calibration, p = r.plan;
+  const side = r.side.toUpperCase();
+  const levRows = r.lev.map((x) => `<tr class="${x.ok ? '' : 'r'}"><td>${x.leverage}x${x.leverage === +S.leverage ? ' ◀' : ''}</td><td>${fmt(x.ko)}</td>
+    <td>${x.koDistPct.toFixed(1)} %</td><td class="g">${x.atTarget >= 0 ? '+' : ''}${x.atTarget.toFixed(1)} %</td>
+    <td class="r">${x.atStop.toFixed(1)} %</td><td class="${x.ok ? 'g' : 'r'}">${x.note}</td></tr>`).join('');
+  const comps = Object.entries(r.comps).map(([k, v]) => `<tr><td>${COMP_LABEL[k]}</td><td>${bar(v, r.D)}</td><td>${(r.weights[k] * 100).toFixed(0)} %</td></tr>`).join('');
+  const act = r.active.map((a) => {
+    const c = patternColor(a.dir, r.D, a.hist);
+    return `<span class="pill ${cls(c)}">${a.dir > 0 ? '▲' : '▼'} ${esc(a.label)} (${new Date(a.time).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })})${a.hist && a.hist.n ? ` · hist. Ø ${a.hist.avgR >= 0 ? '+' : ''}${a.hist.avgR.toFixed(2)} R, n=${a.hist.n}` : ''}</span>`;
+  }).join('') || '<span class="muted">keine frischen Muster</span>';
+  const bk = (cal?.buckets || []).map((b) => `<tr><td>|Score| ${b.from}–${Math.min(b.to, 100)}</td><td>${b.n}</td><td>${pct(b.hitRate)}</td>
+    <td class="${cls(edgeColor({ ...b, status: b.n >= 30 ? 'ok' : '' }))}">${b.avgR >= 0 ? '+' : ''}${b.avgR.toFixed(2)} R</td></tr>`).join('');
+  const base = cal?.baseline;
+  const ps = Object.entries(cal?.patterns || {}).sort((a, b) => b[1].avgR - a[1].avgR).map(([k, v]) =>
+    `<tr><td>${esc(PATTERN_INFO[k][1])}</td><td>${v.n}</td><td>${pct(v.hitRate)}</td><td class="${cls(v.n >= 15 ? (v.avgR > 0.05 ? G : v.avgR < -0.05 ? R : Y) : Y)}">${v.avgR >= 0 ? '+' : ''}${v.avgR.toFixed(2)} R</td></tr>`).join('');
+  const fund = fundCache.get(sym);
+  $('#sheetContent').innerHTML = `
+    <h2>${esc(sym)} · ${side}-Plan <span class="dot ${cls(r.ampel.color)}"></span> <span class="muted small">${esc(r.ampel.text)}</span></h2>
+    <div class="stats">
+      <div class="stat"><div class="k">Einstieg</div><div class="v">${fmt(p.entry)}</div></div>
+      <div class="stat"><div class="k">Stop</div><div class="v r">${fmt(p.stop)}</div></div>
+      <div class="stat"><div class="k">Ziel</div><div class="v g">${fmt(p.target)}</div></div>
+      <div class="stat"><div class="k">CRV</div><div class="v ${cls(rrColor(p.rr))}">${p.rr.toFixed(2)}</div></div>
+      <div class="stat"><div class="k">Unterstützung</div><div class="v">${fmt(r.support)}</div><div class="k">Stärke ${r.supportStrength.toFixed(1)}</div></div>
+      <div class="stat"><div class="k">Widerstand</div><div class="v">${fmt(r.resistance)}</div><div class="k">Stärke ${r.resistanceStrength.toFixed(1)}</div></div>
+      <div class="stat"><div class="k">Hist. Trefferquote</div><div class="v ${cls(edgeColor(ci))}">${pct(ci.hitRate)}</div>
+        <div class="k">${ci.n != null ? `95%-KI ${pct(ci.ciLow)}–${pct(ci.ciHigh)}, n=${ci.n}` : esc(ci.status)}</div></div>
+      <div class="stat"><div class="k">Ø Ergebnis je Trade</div><div class="v ${cls(edgeColor(ci))}">${ci.avgR != null ? (ci.avgR >= 0 ? '+' : '') + ci.avgR.toFixed(2) + ' R' : '–'}</div>
+        <div class="k">nach ${S.spreadPct} % Spread bei ${S.leverage}x</div></div>
+    </div>
+    <h3>Aktive Muster</h3><div>${act}</div>
+    <h3>Hebel / Knock-out (${side})</h3>
+    <div class="tablewrap"><table><tr><th>Hebel</th><th>KO ca.</th><th>Abstand</th><th>Schein bei Ziel</th><th>bei Stop</th><th></th></tr>${levRows}</table></div>
+    <p class="muted small">Näherung für Turbos/Knock-outs: Abstand zum KO ≈ 1/Hebel, Spread abgezogen. Aufgeld, Finanzierungskosten, Bezugsverhältnis nicht enthalten. Für klassische Optionsscheine gilt das nicht.</p>
+    <h3>Warum dieser Score?</h3><table><tr><th>Teilsignal</th><th>Wert (−1…+1)</th><th>Gewicht</th></tr>${comps}</table>
+    <h3>Backtest dieser Aktie</h3>
+    <p class="muted small">${cal ? new Date(cal.from).toLocaleDateString('de-DE') + ' – ' + new Date(cal.to).toLocaleDateString('de-DE') + `, Kosten ${cal.costPct.toFixed(3)} % vom Basiswert je Trade` : ''}</p>
+    <div class="tablewrap"><table><tr><th>Score-Bereich</th><th>Trades</th><th>Treffer</th><th>Ø Ergebnis</th></tr>${bk}
+    ${base ? `<tr><td><i>Vergleich: Zufallsrichtung</i></td><td>${base.n}</td><td>${pct(base.hitRate)}</td><td>${base.avgR >= 0 ? '+' : ''}${base.avgR.toFixed(2)} R</td></tr>` : ''}</table></div>
+    <div class="tablewrap"><table><tr><th>Muster</th><th>Trades</th><th>Treffer</th><th>Ø Ergebnis</th></tr>${ps}</table></div>
+    <h3>Fundamentaldaten</h3><p>${fund ? (fund.notes || []).map(esc).join('<br>') || 'vorhanden' : '<span class="muted">keine Datei data/fundamentals/' + esc(sym) + '.json</span>'}</p>
+    <p class="muted small">R = eingesetztes Risiko bis zum Stop. Trefferquote = Anteil vergangener Signale, die zuerst das Ziel erreicht haben. Entscheidend ist ein über viele Trades positives Ø R.</p>`;
+  $('#sheet').classList.remove('hidden');
+}
+$('#sheetClose').onclick = () => $('#sheet').classList.add('hidden');
+$('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') $('#sheet').classList.add('hidden'); });
+
+// ---------- Scanner ----------
+const ghLink = (path) => (S.repo ? `https://github.com/${S.repo}/${path}` : null);
+async function loadScan() {
+  const box = $('#scanBox');
+  try {
+    const r = await fetch(`data/scan_latest.json?t=${Date.now()}`);
+    if (!r.ok) throw new Error('noch kein Scan');
+    const js = await r.json();
+    const rows = js.top.map((x, i) => {
+      const a = x.ampel?.color || Y;
+      return `<tr class="click" data-s="${esc(x.symbol)}"><td>${i + 1}. <b>${esc(x.symbol)}</b>${favs.includes(x.symbol) ? ' ★' : ''}<div class="muted small">${esc(x.name || '')}</div></td>
+      <td>${fmt(x.price)}</td><td><span class="dot ${cls(a)}"></span> ${x.direction > 0 ? 'LONG' : 'SHORT'}</td>
+      <td class="${cls(scoreColor(x.score))}">${x.score > 0 ? '+' : ''}${x.score.toFixed(0)}</td>
+      <td class="${cls(edgeColor(x.calibration))}">${pct(x.calibration.hitRate)} · ${x.calibration.avgR != null ? (x.calibration.avgR >= 0 ? '+' : '') + x.calibration.avgR.toFixed(2) + 'R' : '–'} <span class="muted small">n=${x.calibration.n ?? 0}</span></td>
+      <td class="${cls(rrColor(x.plan.rr))}">${x.plan.rr.toFixed(2)}</td><td>${x.bestLev ? x.bestLev + 'x' : '–'}</td>
+      <td class="muted small">${(x.patterns || []).join(', ')}</td></tr>`;
+    }).join('');
+    const run = ghLink('actions/workflows/radar.yml');
+    box.innerHTML = `<div class="card"><h2>Top 10 – kurzfristige Hebel-Kandidaten</h2>
+      <p class="muted small">Scan vom ${new Date(js.created).toLocaleString('de-DE')} · ${js.funnel.universe} Aktien geprüft → ${js.funnel.stage1Pass} nach Filtern → ${js.funnel.stage2} im Detail-Backtest → Top ${js.top.length}.
+      Spread im Scan: ${js.settings.spread_pct} % bei ${js.settings.leverage}x. ${js.errors ? js.errors + ' Abrufe fehlgeschlagen.' : ''}</p>
+      <div class="tablewrap"><table><tr><th>Aktie</th><th>Kurs</th><th>Richtung</th><th>Score</th><th>Treffer · Ø</th><th>CRV</th><th>Hebel</th><th>Muster</th></tr>${rows || '<tr><td colspan=8>Keine Aktie erfüllt gerade die Kriterien.</td></tr>'}</table></div>
+      <p class="small">Zeile antippen = als Chart öffnen. ${run ? `<a href="${run}" target="_blank">Scanner jetzt manuell starten (GitHub → Run workflow)</a>` : ''}</p>
+      <p class="muted small">Ablauf: 1) Liquidität, Kurs ≥ 5, passende Schwankung (ATR) → 2) Signal-Score, Chance/Risiko, Hebel mit KO hinter dem Stop → 3) Backtest je Aktie (60 Tage, nach Spread) → Rang nach Ø R und Score-Stärke.</p></div>`;
+    box.querySelectorAll('tr.click').forEach((tr) => (tr.onclick = () => { showView('live'); addSymbol(tr.dataset.s); }));
+  } catch (e) {
+    box.innerHTML = `<div class="card"><h2>Scanner</h2><p>Noch keine Ergebnisse (${esc(e.message)}). Der Scanner läuft über GitHub Actions automatisch 2× pro Handelstag.</p>
+      ${ghLink('actions') ? `<p><a href="${ghLink('actions/workflows/radar.yml')}" target="_blank">Jetzt manuell starten</a></p>` : '<p class="muted">Repository in den Einstellungen eintragen, dann erscheint hier ein Start-Link.</p>'}</div>`;
+  }
+}
+
+// ---------- Spielgeld-Depot ----------
+async function loadPaper() {
+  const box = $('#paperBox');
+  try {
+    const r = await fetch(`data/paper.json?t=${Date.now()}`);
+    if (!r.ok) throw new Error('noch keine Trades');
+    const P = await r.json();
+    const eq = P.equity, start = P.start_capital, pl = eq - start;
+    const closed = P.closed || [], wins = closed.filter((t) => t.pnl > 0).length;
+    const avgR = closed.length ? closed.reduce((s, t) => s + t.r, 0) / closed.length : 0;
+    let peak = start, mdd = 0; for (const pt of P.curve || []) { peak = Math.max(peak, pt.equity); mdd = Math.max(mdd, (peak - pt.equity) / peak); }
+    const c = (x) => (x > 0 ? 'g' : x < 0 ? 'r' : 'y');
+    const cur = P.currency || 'RT';
+    const openRows = (P.open || []).map((t) => `<tr><td><b>${esc(t.symbol)}</b> ${t.side === 'long' ? 'LONG' : 'SHORT'} ${t.leverage}x</td><td>${new Date(t.opened).toLocaleString('de-DE')}</td>
+      <td>${fmt(t.entry)}</td><td class="r">${fmt(t.stop)}</td><td class="g">${fmt(t.target)}</td><td>${fmt(t.amount, 0)} ${cur}</td></tr>`).join('');
+    const closedRows = closed.slice(-60).reverse().map((t) => `<tr><td><b>${esc(t.symbol)}</b> ${t.side === 'long' ? 'L' : 'S'} ${t.leverage}x</td>
+      <td>${new Date(t.opened).toLocaleDateString('de-DE')}</td><td>${esc(t.exit_reason)}</td>
+      <td class="${c(t.r)}">${t.r >= 0 ? '+' : ''}${t.r.toFixed(2)} R</td><td class="${c(t.pnl)}">${t.pnl >= 0 ? '+' : ''}${fmt(t.pnl, 0)} ${cur}</td></tr>`).join('');
+    const spreadEdit = ghLink('edit/main/config/settings.json');
+    box.innerHTML = `<div class="card"><h2>Spielgeld-Depot <span class="muted small">(${esc(cur)} – ausgedachte Währung)</span></h2>
+      <div class="stats">
+        <div class="stat"><div class="k">Kontostand</div><div class="v ${c(pl)}">${fmt(eq, 0)} ${cur}</div><div class="k">Start ${fmt(start, 0)}</div></div>
+        <div class="stat"><div class="k">Gewinn/Verlust</div><div class="v ${c(pl)}">${pl >= 0 ? '+' : ''}${fmt(pl, 0)} (${((pl / start) * 100).toFixed(1)} %)</div></div>
+        <div class="stat"><div class="k">Trades</div><div class="v">${closed.length}</div><div class="k">offen: ${(P.open || []).length}</div></div>
+        <div class="stat"><div class="k">Trefferquote</div><div class="v ${closed.length ? c(wins / closed.length - 0.5) : 'y'}">${closed.length ? pct(wins / closed.length) : '–'}</div></div>
+        <div class="stat"><div class="k">Ø Ergebnis</div><div class="v ${c(avgR)}">${avgR >= 0 ? '+' : ''}${avgR.toFixed(2)} R</div></div>
+        <div class="stat"><div class="k">Max. Rückgang</div><div class="v ${mdd > 0.2 ? 'r' : mdd > 0.1 ? 'y' : 'g'}">${(mdd * 100).toFixed(1)} %</div></div>
+      </div>
+      <canvas id="eqCurve" style="width:100%;height:180px;margin-top:10px"></canvas>
+      <p class="muted small">Regeln: ${esc(P.rules || '')}. Stand ${new Date(P.updated).toLocaleString('de-DE')}.
+      ${spreadEdit ? `<a href="${spreadEdit}" target="_blank">Spread/Regeln fürs Depot ändern</a>` : ''}</p></div>
+      <div class="card"><h2>Offene Positionen</h2><div class="tablewrap"><table><tr><th>Position</th><th>Eröffnet</th><th>Einstieg</th><th>Stop</th><th>Ziel</th><th>Einsatz</th></tr>${openRows || '<tr><td colspan=6 class="muted">keine</td></tr>'}</table></div></div>
+      <div class="card"><h2>Abgeschlossene Trades</h2><div class="tablewrap"><table><tr><th>Position</th><th>Datum</th><th>Ausstieg</th><th>R</th><th>Ergebnis</th></tr>${closedRows || '<tr><td colspan=5 class="muted">noch keine</td></tr>'}</table></div></div>`;
+    drawCurve($('#eqCurve'), P.curve || [], start);
+  } catch (e) {
+    box.innerHTML = `<div class="card"><h2>Spielgeld-Depot</h2><p>${esc(e.message)}. Das Depot wird automatisch vom Scanner (GitHub Actions) geführt.</p></div>`;
+  }
+}
+function drawCurve(cv, pts, start) {
+  const dpr = devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  cv.width = W * dpr; cv.height = H * dpr; const ctx = cv.getContext('2d'); ctx.scale(dpr, dpr);
+  const data = [{ equity: start }, ...pts];
+  const ys = data.map((p) => p.equity), lo = Math.min(...ys, start), hi = Math.max(...ys, start), pad = (hi - lo) * 0.1 || 1;
+  const X = (i) => (i / Math.max(1, data.length - 1)) * (W - 10) + 5, Yf = (v) => H - 5 - ((v - lo + pad) / (hi - lo + 2 * pad)) * (H - 10);
+  ctx.strokeStyle = '#2a313c'; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(0, Yf(start)); ctx.lineTo(W, Yf(start)); ctx.stroke(); ctx.setLineDash([]);
+  ctx.lineWidth = 2;
+  for (let i = 1; i < data.length; i++) { ctx.strokeStyle = data[i].equity >= start ? G : R; ctx.beginPath(); ctx.moveTo(X(i - 1), Yf(data[i - 1].equity)); ctx.lineTo(X(i), Yf(data[i].equity)); ctx.stroke(); }
+}
+
+// ---------- Einstellungen ----------
+function fillSettings() {
+  $('#sTd').value = S.tdKey; $('#sFh').value = S.fhKey; $('#sDemo').checked = S.demo; $('#sPoll').value = S.pollMin;
+  $('#sSpread').value = S.spreadPct; $('#sLev').value = S.leverage; $('#sMaxLev').value = S.maxLeverage; $('#sMin').value = S.signalMinScore;
+  $('#sColor').value = S.colorMode; $('#sRepo').value = S.repo;
+}
+$('#sSave').onclick = () => {
+  const reload = S.tdKey !== $('#sTd').value.trim() || S.fhKey !== $('#sFh').value.trim() || S.demo !== $('#sDemo').checked;
+  Object.assign(S, { tdKey: $('#sTd').value.trim(), fhKey: $('#sFh').value.trim(), demo: $('#sDemo').checked, pollMin: +$('#sPoll').value || 3,
+    spreadPct: +$('#sSpread').value || 0, leverage: +$('#sLev').value, maxLeverage: +$('#sMaxLev').value, signalMinScore: +$('#sMin').value || 25,
+    colorMode: $('#sColor').value, repo: $('#sRepo').value.trim() });
+  saveSettings(); $('#qSpread').value = S.spreadPct; $('#qLev').value = S.leverage; $('#qColors').textContent = S.colorMode === 'ampel' ? 'Ampel' : 'Klassisch';
+  if (reload) { location.reload(); return; }
+  recalibrateAll(); showView('live');
+};
+
+// ---------- Start ----------
+(async function init() {
+  try {
+    const uj = await (await fetch('data/universe.json')).json(); const u = Array.isArray(uj) ? uj : uj.list || [];
+    $('#universe').innerHTML = u.map((x) => `<option value="${esc(x.s)}">${esc(x.n || '')}</option>`).join('');
+  } catch {}
+  renderFavs();
+  if (!S.tdKey && !S.demo) status('Keine API-Keys: Einstellungen öffnen oder Demo-Modus aktivieren', 'warn');
+  else status(S.demo ? 'Demo-Modus – simulierte Kurse' : S.fhKey ? 'Verbinde mit Finnhub …' : `Twelve Data – Aktualisierung alle ${S.pollMin} min (kein Finnhub-Key)`);
+  for (const s of gridSyms.slice(0, MAX)) createPanel(s);
+  layout();
+  setInterval(() => panels.forEach((p, s) => p.dirty && compute(s)), 2000);
+  if (S.demo) setInterval(() => feed.demoTick(), 2000);
+  setInterval(() => panels.forEach((p, s) => p.res && header(s)), 30000);
+  let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => panels.forEach((p) => p.chart.draw()), 120); });
+})();

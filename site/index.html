@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0d1117">
+<title>Trade Radar</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="brand">Trade&nbsp;Radar</div>
+  <nav>
+    <button data-view="live" class="active">Live</button>
+    <button data-view="scan">Scanner</button>
+    <button data-view="paper">Depot</button>
+    <button data-view="settings">⚙︎</button>
+  </nav>
+</header>
+
+<main>
+  <!-- LIVE -->
+  <section id="view-live" class="view active">
+    <div class="toolbar">
+      <form id="addForm" class="search">
+        <input id="symInput" list="universe" placeholder="Aktie, z. B. NVDA" autocomplete="off" autocapitalize="characters">
+        <datalist id="universe"></datalist>
+        <button type="submit">+ Chart</button>
+      </form>
+      <label class="quick">Spread <input id="qSpread" type="number" step="0.05" min="0" inputmode="decimal"> %</label>
+      <label class="quick">Hebel <select id="qLev"><option>5</option><option>10</option><option>15</option><option>20</option></select>x</label>
+      <button id="qColors" class="chip" title="Farbmodus">Ampel</button>
+    </div>
+    <div id="favBar" class="favbar"></div>
+    <div id="grid" class="grid n0"></div>
+    <div id="emptyHint" class="hint">
+      <p>Wähle bis zu <b>4 Aktien</b> – der Bildschirm teilt sich automatisch.</p>
+      <p class="muted">Ohne API-Keys: in den Einstellungen den <b>Demo-Modus</b> aktivieren oder Keys eintragen.</p>
+    </div>
+    <div class="legend"><span class="dot g"></span>spricht für den Trade <span class="dot y"></span>neutral/unklar <span class="dot r"></span>spricht dagegen – bezogen auf die vorgeschlagene Richtung (LONG/SHORT).</div>
+  </section>
+
+  <!-- SCANNER -->
+  <section id="view-scan" class="view"><div id="scanBox">Lade Scanner-Ergebnisse …</div></section>
+
+  <!-- DEPOT -->
+  <section id="view-paper" class="view"><div id="paperBox">Lade Depot …</div></section>
+
+  <!-- SETTINGS -->
+  <section id="view-settings" class="view">
+    <div class="card">
+      <h2>Datenquellen</h2>
+      <label>Twelve Data API-Key <span class="muted">(Kursverlauf, kostenlos: twelvedata.com → Sign up → API Keys)</span>
+        <input id="sTd" type="password" autocomplete="off"></label>
+      <label>Finnhub API-Key <span class="muted">(Echtzeit-Ticks US, kostenlos: finnhub.io → Get free API key)</span>
+        <input id="sFh" type="password" autocomplete="off"></label>
+      <p class="muted">Keys bleiben nur in diesem Browser gespeichert (localStorage) und landen nie im GitHub-Repo.</p>
+      <label class="row"><input id="sDemo" type="checkbox"> Demo-Modus (simulierte Kurse, keine Keys nötig)</label>
+      <label>Abfrage-Intervall ohne Finnhub (Minuten) <input id="sPoll" type="number" min="1" step="1"></label>
+    </div>
+    <div class="card">
+      <h2>Trading</h2>
+      <label>Spread des Hebelscheins in % vom Scheinpreis <input id="sSpread" type="number" step="0.05" min="0"></label>
+      <label>Bevorzugter Hebel <select id="sLev"><option>5</option><option>10</option><option>15</option><option>20</option></select></label>
+      <label>Maximaler Hebel <select id="sMaxLev"><option>5</option><option>10</option><option>15</option><option>20</option></select></label>
+      <label>Ab welchem |Score| ein Signal gilt <input id="sMin" type="number" step="1" min="5" max="80"></label>
+      <label>Farbmodus <select id="sColor"><option value="ampel">Ampel (rot/gelb/grün)</option><option value="classic">Klassisch</option></select></label>
+    </div>
+    <div class="card">
+      <h2>GitHub</h2>
+      <label>Repository (für Links zu Scanner &amp; Depot-Einstellungen) <input id="sRepo" placeholder="nutzername/trade-radar"></label>
+    </div>
+    <button id="sSave" class="primary">Speichern</button>
+    <p class="muted small">Kein Anlageberater. Alle Prozentwerte sind historische Häufigkeiten, keine Garantie.</p>
+  </section>
+</main>
+
+<div id="sheet" class="sheet hidden"><div class="sheet-body"><button class="close" id="sheetClose">✕</button><div id="sheetContent"></div></div></div>
+<footer id="status" class="status">Bereit</footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>

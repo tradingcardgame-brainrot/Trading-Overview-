@@ -1,0 +1,1 @@
+{"type":"module","private":true,"name":"trade-radar","scripts":{"scan":"node scripts/run.mjs scan","settle":"node scripts/run.mjs settle"}}

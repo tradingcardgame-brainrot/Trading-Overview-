@@ -1,0 +1,29 @@
+{
+  "currency": "RT",
+  "start_capital": 10000,
+
+  "spread_pct": 1.0,
+  "leverage": 10,
+  "max_leverage": 20,
+
+  "risk_per_trade_pct": 1.0,
+  "max_position_pct": 25,
+  "max_open_positions": 10,
+
+  "paper_min_score": 40,
+  "paper_min_avg_r": 0.05,
+  "paper_min_trades": 30,
+  "paper_min_rr": 1.2,
+
+  "min_price": 5,
+  "min_dollar_volume": 20000000,
+  "min_atr_pct": 0.08,
+  "max_atr_pct": 1.5,
+  "stage2_size": 40,
+  "top_n": 10,
+  "concurrency": 6,
+
+  "universe_sources": ["sp500", "nasdaq100", "dax", "mdax"],
+  "extra_symbols": [],
+  "snapshot_symbols": ["SAP.DE", "RHM.DE", "SIE.DE"]
+}

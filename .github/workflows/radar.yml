@@ -1,0 +1,82 @@
+name: Trade Radar
+
+on:
+  schedule:
+    # Zeiten in UTC (Berlin Winter = UTC+1, Sommer = UTC+2). GitHub startet geplante Läufe teils mit Verzögerung.
+    - cron: '20 15 * * 1-5'   # Scan 1  (16:20 Berlin im Winter) – US seit ~45 min offen, Xetra noch offen
+    - cron: '30 18 * * 1-5'   # Scan 2  (19:30 Berlin im Winter) – nur noch US offen
+    - cron: '45 16 * * 1-5'   # Abrechnung nach Xetra-Schluss
+    - cron: '20 21 * * 1-5'   # Abrechnung nach US-Schluss
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'scan = Scanner + Depot, settle = nur abrechnen, site = nur Website neu bauen'
+        type: choice
+        options: [scan, settle, site]
+        default: scan
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'site/data/paper.json'
+      - 'site/data/scan_latest.json'
+      - 'site/data/scan_history.json'
+      - 'site/data/universe.json'
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: trade-radar
+  cancel-in-progress: false
+
+jobs:
+  radar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Modus bestimmen
+        id: mode
+        run: |
+          M=scan
+          case "${{ github.event_name }}" in
+            workflow_dispatch) M="${{ inputs.mode }}" ;;
+            push) M=site ;;
+            schedule)
+              case "${{ github.event.schedule }}" in
+                "45 16 * * 1-5"|"20 21 * * 1-5") M=settle ;;
+              esac ;;
+          esac
+          echo "mode=$M" >> "$GITHUB_OUTPUT"
+          echo "Modus: $M"
+
+      - name: Radar ausführen
+        run: node scripts/run.mjs ${{ steps.mode.outputs.mode }}
+
+      - name: Ergebnisse ins Repo speichern
+        run: |
+          git config user.name "trade-radar-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add site/data/paper.json site/data/scan_latest.json site/data/scan_history.json site/data/universe.json 2>/dev/null || true
+          if ! git diff --cached --quiet; then
+            git commit -m "Radar ${{ steps.mode.outputs.mode }} $(date -u +'%Y-%m-%d %H:%M') UTC"
+            git pull --rebase --autostash || true
+            git push
+          fi
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v4

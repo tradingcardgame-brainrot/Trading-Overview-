@@ -1,0 +1,95 @@
+// Spielgeld-Depot: handelt nur nach den Signalen des Scanners und rechnet ehrlich ab.
+// Einstieg zum Scan-Kurs, Ausstieg bei Ziel / Stop / Knock-out oder spätestens zum Handelsschluss.
+// Kerze trifft Stop und Ziel gleichzeitig -> als Stop gewertet (konservativ).
+import { chart } from './yahoo.mjs';
+import { sessions } from '../site/core/indicators.js';
+
+const BAR = 5 * 60e3;
+
+export function newState(S) {
+  return { currency: S.currency || 'RT', start_capital: S.start_capital, equity: S.start_capital, open: [], closed: [], curve: [], updated: Date.now() };
+}
+
+export function rulesText(S) {
+  return `nur grüne Signale (|Score| ≥ ${S.paper_min_score}, Ø ≥ ${S.paper_min_avg_r} R bei n ≥ ${S.paper_min_trades}, CRV ≥ ${S.paper_min_rr}), ` +
+    `Risiko ${S.risk_per_trade_pct} % pro Trade, max. ${S.max_position_pct} % Einsatz je Position, Spread ${S.spread_pct} %, Hebel ≤ ${S.max_leverage}x, Ausstieg spätestens zum Handelsschluss`;
+}
+
+/** Ergebnis eines Trades bei Ausstiegskurs x (in Basiswert). */
+function settleAt(tr, exit, reason, when, S) {
+  const d = tr.side === 'long' ? 1 : -1;
+  const move = ((exit - tr.entry) / tr.entry) * d;
+  let ret = tr.leverage * move - S.spread_pct / 100;
+  if (reason === 'Knock-out') ret = -1;
+  ret = Math.max(-1, ret);
+  const pnl = tr.amount * ret;
+  return { ...tr, exit, exit_reason: reason, closed: when, ret, pnl, r: pnl / tr.risk_amount };
+}
+
+/** Wertet offene Positionen anhand der 5-min-Kerzen seit Einstieg aus. */
+export function evaluate(tr, bars, now, S) {
+  const d = tr.side === 'long' ? 1 : -1, sess = sessions(bars.t);
+  let k = -1;
+  for (let i = 0; i < bars.t.length; i++) if (bars.t[i] <= tr.opened) k = i;
+  if (k < 0) return null;
+  const firstFull = Math.floor(tr.opened / BAR) * BAR + BAR; // erst Kerzen NACH dem Einstieg zählen
+  let last = k;
+  for (let u = k + 1; u < bars.t.length; u++) {
+    if (sess[u] !== sess[k]) return settleAt(tr, bars.c[last], 'Handelsschluss', bars.t[last] + BAR, S);
+    if (bars.t[u] < firstFull) continue;
+    last = u;
+    const lo = bars.l[u], hi = bars.h[u];
+    const hitKo = d > 0 ? lo <= tr.ko : hi >= tr.ko;
+    const hitStop = d > 0 ? lo <= tr.stop : hi >= tr.stop;
+    const hitTgt = d > 0 ? hi >= tr.target : lo <= tr.target;
+    if (hitKo && !hitStop) return settleAt(tr, tr.ko, 'Knock-out', bars.t[u], S);
+    if (hitStop) return settleAt(tr, tr.stop, 'Stop', bars.t[u], S);
+    if (hitTgt) return settleAt(tr, tr.target, 'Ziel', bars.t[u], S);
+  }
+  if (now - bars.t[last] > 45 * 60e3) return settleAt(tr, bars.c[last], 'Handelsschluss', bars.t[last] + BAR, S);
+  return null; // läuft noch
+}
+
+export async function settle(state, S, log = console.log, now = Date.now()) {
+  const still = [];
+  for (const tr of state.open) {
+    try {
+      const { bars } = await chart(tr.symbol, '5m', '5d');
+      const done = evaluate(tr, bars, now, S);
+      if (done) { state.closed.push(done); log(`Geschlossen ${tr.symbol} ${tr.side} ${done.exit_reason}: ${done.pnl.toFixed(0)} ${state.currency} (${done.r.toFixed(2)} R)`); }
+      else still.push(tr);
+    } catch (e) { log(`Abrechnung ${tr.symbol} fehlgeschlagen: ${e.message}`); still.push(tr); }
+  }
+  state.open = still;
+  state.equity = state.start_capital + state.closed.reduce((s, t) => s + t.pnl, 0);
+  state.curve.push({ t: now, equity: Math.round(state.equity * 100) / 100 });
+  if (state.curve.length > 2000) state.curve = state.curve.slice(-2000);
+  state.updated = now;
+}
+
+export function qualifies(x, S) {
+  const ci = x.calibration;
+  return x.direction !== 0 && Math.abs(x.score) >= S.paper_min_score && ci.status === 'ok' && ci.n >= S.paper_min_trades &&
+    ci.avgR >= S.paper_min_avg_r && x.plan.rr >= S.paper_min_rr && x.bestLev;
+}
+
+export function openTrades(state, top, S, log = console.log, now = Date.now()) {
+  const openSyms = new Set(state.open.map((t) => t.symbol));
+  let committed = state.open.reduce((s, t) => s + t.amount, 0);
+  for (const x of top) {
+    if (state.open.length >= S.max_open_positions) break;
+    if (openSyms.has(x.symbol) || !qualifies(x, S)) continue;
+    const L = Math.min(x.bestLev, S.max_leverage), d = x.direction;
+    const entry = x.price, stop = x.plan.stop, target = x.plan.target;
+    const ko = d > 0 ? entry * (1 - 1 / L) : entry * (1 + 1 / L);
+    const riskAmt = state.equity * (S.risk_per_trade_pct / 100);
+    const lossFrac = L * (Math.abs(entry - stop) / entry) + S.spread_pct / 100; // Verlust des Scheins am Stop
+    let amount = Math.min(riskAmt / lossFrac, state.equity * (S.max_position_pct / 100), state.equity - committed);
+    if (amount < 1) continue;
+    amount = Math.round(amount * 100) / 100;
+    const tr = { id: `${x.symbol}-${now}`, symbol: x.symbol, side: d > 0 ? 'long' : 'short', leverage: L, entry, stop, target, ko,
+      amount, risk_amount: amount * lossFrac, opened: now, score: x.score, hist_avg_r: x.calibration.avgR, hist_n: x.calibration.n };
+    state.open.push(tr); openSyms.add(x.symbol); committed += amount;
+    log(`Eröffnet ${x.symbol} ${tr.side} ${L}x: Einsatz ${amount.toFixed(0)} ${state.currency}, Stop ${stop.toFixed(2)}, Ziel ${target.toFixed(2)}`);
+  }
+}
