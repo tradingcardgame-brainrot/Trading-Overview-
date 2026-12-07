@@ -23,7 +23,7 @@ function tableTickers(html, header = /ticker|symbol/i) {
   return out;
 }
 
-async function get(url) { const r = await fetch(url, { headers: { 'User-Agent': 'trade-radar (GitHub Actions)' } }); if (!r.ok) throw new Error(url + ' ' + r.status); return r.text(); }
+async function get(url) { const r = await fetch(url, { headers: { 'User-Agent': 'trade-radar (GitHub Actions)' }, signal: AbortSignal.timeout(20000) }); if (!r.ok) throw new Error(url + ' ' + r.status); return r.text(); }
 
 export async function refreshUniverse(path, settings, maxAgeDays = 7) {
   let old = null;

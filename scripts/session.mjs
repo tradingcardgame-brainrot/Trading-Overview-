@@ -68,6 +68,7 @@ while (true) {
     else state.curve.push({ t: now, equity: Math.round(state.equity * 100) / 100 });
     if (now - lastScan > (S.session_scan_every_min ?? 60) * 60e3) {
       const out = await scan(universe, S, log);
+      if (out.error) log(out.error);
       state.candidates = out.top.map((x) => ({ symbol: x.symbol, name: x.name, direction: x.direction, score: x.score }));
       lastScan = now;
       if (!state.candidates.length) log('Keine Kandidaten – Börsen evtl. geschlossen (US ab 15:30, Xetra 9–17:30 Uhr)');

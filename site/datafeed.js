@@ -28,7 +28,13 @@ class RateQueue { // Twelve Data Free: max. 8 Anfragen/Minute
 }
 
 function parseTD(js) {
-  if (js.status === 'error') throw new Error(`Twelve Data: ${js.message}`);
+  if (js.status === 'error') {
+    const m = String(js.message || '');
+    if (/plan|upgrad|Grow|Venture|Pro\b/i.test(m)) throw Object.assign(new Error('Diese Aktie ist im kostenlosen Twelve-Data-Plan nicht enthalten.'), { canSnapshot: true });
+    if (/symbol|not found|invalid/i.test(m)) throw Object.assign(new Error('Twelve Data kennt dieses Kürzel nicht (deutsche Aktien mit .DE, z. B. SAP.DE).'), { canSnapshot: true });
+    if (/credits|limit|minute/i.test(m)) throw new Error('Twelve-Data-Limit erreicht (8 Abrufe/Minute bzw. 800/Tag) – kurz warten.');
+    throw new Error(`Twelve Data: ${m}`);
+  }
   const vals = (js.values || []).slice().reverse();
   const b = { t: [], o: [], h: [], l: [], c: [], v: [] };
   for (const x of vals) {
@@ -59,14 +65,22 @@ export class DataFeed {
       const b = demoBars(sym, 64);
       entry = { bars: b, daily: toDaily(demoBars(sym, 260)), source: 'demo' };
     } else if (S.tdKey && isUS(sym)) {
-      const daily = await this._daily(sym, S.tdKey);
-      const js = await this.q.run(() => fetch(`${TD}/time_series?symbol=${encodeURIComponent(sym)}&interval=5min&outputsize=5000&timezone=UTC&apikey=${S.tdKey}`).then((r) => r.json()));
-      entry = { bars: parseTD(js), daily, source: S.fhKey ? 'live' : 'twelvedata' };
+      try {
+        const js = await this.q.run(() => fetch(`${TD}/time_series?symbol=${encodeURIComponent(sym)}&interval=5min&outputsize=5000&timezone=UTC&apikey=${S.tdKey}`).then((r) => r.json()));
+        const bars = parseTD(js);
+        const daily = await this._daily(sym, S.tdKey).catch(() => null);
+        entry = { bars, daily, source: S.fhKey ? 'live' : 'twelvedata' };
+      } catch (err) {
+        // Ausweichen auf verzögerte Scanner-Daten statt Fehlermeldung
+        entry = await this._snapshot(sym);
+        if (!entry) throw err;
+        entry.note = err.message + ' Angezeigt werden verzögerte Daten vom Scanner.';
+      }
     } else {
       entry = await this._snapshot(sym);
-      if (!entry) throw new Error(isUS(sym)
-        ? 'Kein Twelve-Data-Key eingetragen (Einstellungen) und kein Scanner-Schnappschuss vorhanden.'
-        : 'Für deutsche/europäische Aktien gibt es keine kostenlosen Live-Daten. In config/settings.json unter "snapshot_symbols" eintragen – dann liefert der Scanner 2× täglich verzögerte Kurse.');
+      if (!entry) throw Object.assign(new Error(isUS(sym)
+        ? 'Kein Twelve-Data-Key eingetragen (⚙︎) und noch keine verzögerten Scanner-Daten vorhanden.'
+        : 'Für deutsche/europäische Aktien gibt es keine kostenlosen Live-Daten – nur verzögerte Daten über den Scanner.'), { canSnapshot: true });
     }
     if (!entry.bars.t.length) throw new Error('Keine Kursdaten erhalten');
     this.store.set(sym, entry);

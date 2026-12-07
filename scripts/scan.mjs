@@ -1,6 +1,6 @@
 // Schnell-Scanner: 500–1000 Aktien -> Filter -> Detail-Backtest -> Top 10 für kurzfristige Hebeltrades.
 import fs from 'node:fs';
-import { chart, pool } from './yahoo.mjs';
+import { chart, pool, stats } from './yahoo.mjs';
 import { build } from '../site/core/scoring.js';
 import { calibrate } from '../site/core/calibration.js';
 import { analyze, DEFAULT_CFG } from '../site/core/analyze.js';
@@ -17,7 +17,9 @@ const atrPct = (ind) => (ind.atr[ind.n - 1] / ind.c[ind.n - 1]) * 100;
 export async function scan(universe, S, log = console.log) {
   const t0 = Date.now();
   // ---- Stufe 1: alle Aktien, 5 Tage 5-min-Kerzen ----
-  const s1 = await pool(universe, S.concurrency || 6, async (u) => {
+  const deadline = t0 + (S.stage1_max_min ?? 10) * 60e3;
+  const okBefore = stats.ok;
+  const { results: s1, stopped } = await pool(universe, S.concurrency || 6, async (u) => {
     const { bars, meta } = await chart(u.s, '5m', '5d');
     const n = bars.t.length;
     if (n < 150) return { s: u.s, reject: 'zu wenig Daten' };
@@ -37,13 +39,19 @@ export async function scan(universe, S, log = console.log) {
     if (r.plan.rr < 1) return { s: u.s, reject: 'CRV < 1' };
     if (!r.bestLev) return { s: u.s, reject: 'kein Hebel mit KO hinter Stop' };
     return { s: u.s, name: meta.name || u.n, pass: true, score: r.score };
+  }, {
+    // Abbruch: nach 30 Abrufen kein einziger Erfolg (Quelle blockiert) oder Zeitbudget aufgebraucht
+    stopIf: (done) => (done >= 30 && stats.ok === okBefore) || Date.now() > deadline,
+    progress: (d, n) => log(`  … ${d}/${n} geprüft (ok ${stats.ok}, Fehler ${stats.fail}${Object.keys(stats.http).length ? ', HTTP ' + JSON.stringify(stats.http) : ''})`),
   });
+  const blocked = stats.ok === okBefore;
+  if (stopped) log(blocked ? `ABBRUCH: Kursquelle liefert nichts (${stats.lastError})` : 'Zeitbudget Stufe 1 erreicht – Rest übersprungen');
   const errors = s1.filter((x) => x?.error).length;
   const passed = s1.filter((x) => x?.pass).sort((a, b) => Math.abs(b.score) - Math.abs(a.score)).slice(0, S.stage2_size || 40);
   log(`Stufe 1: ${universe.length} geprüft, ${s1.filter((x) => x?.pass).length} bestanden, ${errors} Fehler (${((Date.now() - t0) / 1000).toFixed(0)} s)`);
 
   // ---- Stufe 2: Detail mit 60 Tagen Historie + Tagestrend + Backtest ----
-  const s2 = await pool(passed, Math.min(4, S.concurrency || 4), async (x) => {
+  const { results: s2 } = await pool(passed, Math.min(4, S.concurrency || 4), async (x) => {
     const [{ bars, meta }, d] = await Promise.all([chart(x.s, '5m', '60d'), chart(x.s, '1d', '1y').catch(() => null)]);
     const c = cfgFrom(S, fundScore(x.s));
     const b = build(bars, d?.bars, c);
@@ -70,5 +78,7 @@ export async function scan(universe, S, log = console.log) {
     created: Date.now(), durationS: Math.round((Date.now() - t0) / 1000),
     funnel: { universe: universe.length, stage1Pass: s1.filter((x) => x?.pass).length, stage2: passed.length, rejects },
     errors, settings: { spread_pct: S.spread_pct, leverage: S.leverage }, top,
+    error: blocked ? `Kursquelle (Yahoo) nicht erreichbar oder blockiert: ${stats.lastError}` : null,
+    checked: s1.filter(Boolean).length,
   };
 }

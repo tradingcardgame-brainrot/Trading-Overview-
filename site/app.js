@@ -109,8 +109,28 @@ function createPanel(sym) {
   const p = { el, chart, res: null, cal: null, dirty: false, loading: true, error: null };
   panels.set(sym, p);
   header(sym);
-  loadFundamentals(sym).finally(() => (feed.get(sym) ? Promise.resolve() : feed.load(sym)).then(() => { p.loading = false; compute(sym); })
-    .catch((err) => { p.loading = false; p.error = err.message || String(err); header(sym); }));
+  loadPanel(sym);
+}
+function loadPanel(sym) {
+  const p = panels.get(sym); if (!p) return Promise.resolve(false);
+  return loadFundamentals(sym).finally(() => {}).then(() => (feed.get(sym) ? Promise.resolve() : feed.load(sym)))
+    .then(() => { p.loading = false; p.error = null; compute(sym); const n = feed.get(sym)?.note; if (n) status(`${sym}: ${n}`, 'warn'); return true; })
+    .catch((err) => { p.loading = false; p.error = err.message || String(err); p.canSnapshot = !!err.canSnapshot; header(sym); return false; });
+}
+async function requestSnapshot(sym, out) {
+  if (!S.ghToken || !S.repo) { out.innerHTML = 'Dafür den GitHub-Schlüssel in ⚙︎ eintragen.'; return; }
+  out.textContent = 'Starte Abruf über GitHub …';
+  const r = await fetch(`https://api.github.com/repos/${S.repo}/actions/workflows/radar.yml/dispatches`, { method: 'POST',
+    headers: { Authorization: `Bearer ${S.ghToken}`, Accept: 'application/vnd.github+json' }, body: JSON.stringify({ ref: 'main', inputs: { mode: 'site', symbols: sym } }) });
+  if (r.status !== 204) { out.textContent = `Fehler ${r.status} beim Start`; return; }
+  const t0 = Date.now();
+  const tick = async () => {
+    if (!panels.has(sym)) return;
+    out.textContent = `Wird geladen … (${Math.round((Date.now() - t0) / 60000)} min, dauert ca. 3–5 min)`;
+    if (await loadPanel(sym)) return;
+    if (Date.now() - t0 < 12 * 60e3) setTimeout(tick, 45e3); else out.textContent = 'Hat nicht geklappt – im Scanner-Reiter den Status prüfen.';
+  };
+  setTimeout(tick, 90e3);
 }
 
 async function loadFundamentals(sym) {
@@ -145,6 +165,10 @@ function header(sym) {
     let m = p.el.querySelector('.msg');
     if (!m) { m = document.createElement('div'); p.el.appendChild(m); }
     m.className = 'msg' + (p.error ? ' err' : ''); m.textContent = p.error || 'Lade Kursdaten …';
+    if (p.error && p.canSnapshot) {
+      m.insertAdjacentHTML('beforeend', `<div style="margin-top:10px"><button class="primary snapbtn">Verzögerte Daten über GitHub laden</button><div class="small muted snapout" style="margin-top:6px">Holt die Kurse über den Scanner (ca. 15 min verzögert, keine Live-Ticks).</div></div>`);
+      m.querySelector('.snapbtn').onclick = () => requestSnapshot(sym, m.querySelector('.snapout'));
+    }
   } else {
     p.el.querySelector('.msg')?.remove(); p.el.querySelector('.cwrap').style.display = '';
     const ci = r.calibration, dir = r.direction > 0 ? 'LONG' : r.direction < 0 ? 'SHORT' : 'NEUTRAL';
@@ -277,7 +301,7 @@ async function loadScan() {
       <td class="muted small">${(x.patterns || []).join(', ')}</td></tr>`;
     }).join('');
     const run = ghLink('actions/workflows/radar.yml');
-    box.innerHTML = `<div class="card"><h2>Top 10 – kurzfristige Hebel-Kandidaten</h2>
+    box.innerHTML = `${js.error ? `<div class="card" style="border-color:var(--r)"><b class="r">Scanner-Problem:</b> ${esc(js.error)}</div>` : ''}<div class="card"><h2>Top 10 – kurzfristige Hebel-Kandidaten</h2>
       <p class="muted small">Scan vom ${new Date(js.created).toLocaleString('de-DE')} · ${js.funnel.universe} Aktien geprüft → ${js.funnel.stage1Pass} nach Filtern → ${js.funnel.stage2} im Detail-Backtest → Top ${js.top.length}.
       Spread im Scan: ${js.settings.spread_pct} % bei ${js.settings.leverage}x. ${js.errors ? js.errors + ' Abrufe fehlgeschlagen.' : ''}</p>
       <div class="tablewrap"><table><tr><th>Aktie</th><th>Kurs</th><th>Richtung</th><th>Score</th><th>Treffer · Ø</th><th>CRV</th><th>Hebel</th><th>Muster</th></tr>${rows || '<tr><td colspan=8>Keine Aktie erfüllt gerade die Kriterien.</td></tr>'}</table></div>

@@ -18,6 +18,8 @@ const round = (b) => ({ t: b.t, o: b.o.map(r4), h: b.h.map(r4), l: b.l.map(r4), 
 const r4 = (x) => Math.round(x * 1e4) / 1e4;
 
 async function snapshots(list) {
+  if (!list.length) return;
+  console.log(`Schnappschüsse: ${[...new Set(list)].join(', ')}`);
   await pool([...new Set(list)], 4, async (s) => {
     const [i, d] = await Promise.all([chart(s, '5m', '60d'), chart(s, '1d', '1y').catch(() => null)]);
     writeJson(`${D}/bars/${s}.json`, { created: Date.now(), bars: round(i.bars), daily: d ? round(d.bars) : null });
@@ -44,5 +46,6 @@ if (mode === 'scan') {
   for (const x of top) writeJson(`${D}/bars/${x.symbol}.json`, { created: Date.now(), bars: round(x._bars), daily: x._daily ? round(x._daily) : null });
 }
 writeJson(`${D}/paper.json`, state);
-await snapshots([...(S.snapshot_symbols || []), ...(mode === 'scan' ? [] : top.map((x) => x.symbol))]);
+const extra = (process.env.SNAPSHOT_SYMBOLS || '').split(/[\s,;]+/).map((x) => x.trim().toUpperCase()).filter(Boolean);
+await snapshots([...(S.snapshot_symbols || []), ...extra, ...(mode === 'scan' ? [] : top.map((x) => x.symbol))]);
 console.log(`Fertig. Depot: ${state.equity.toFixed(2)} ${state.currency}, offen: ${state.open.length}, abgeschlossen: ${state.closed.length}`);
