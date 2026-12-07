@@ -1,1 +1,1 @@
-{"day":"2026-12-07","status":"wartet","started":1796653274406,"run":1796653274406,"updated":1796653274409,"log":["15:21  Warte auf US-Börsenöffnung (15:30 Uhr)"],"candidates":[],"regime":null,"dayStartEquity":10000,"toldStart":false}
+{"day":"2026-12-07","status":"läuft","started":1796653274406,"run":1796653274406,"updated":1796653817292,"log":["15:21  Warte auf US-Börsenöffnung (15:30 Uhr)","15:30  Test-Bot läuft (Lauf bis spätestens 20:51 Uhr), 530 Aktien, Depot 10000 RT"],"candidates":[],"regime":null,"dayStartEquity":10000,"toldStart":true}
