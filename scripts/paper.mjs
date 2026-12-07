@@ -16,7 +16,7 @@ export function rulesText(S) {
 }
 
 /** Ergebnis eines Trades bei Ausstiegskurs x (in Basiswert). */
-function settleAt(tr, exit, reason, when, S) {
+export function settleAt(tr, exit, reason, when, S) {
   const d = tr.side === 'long' ? 1 : -1;
   const move = ((exit - tr.entry) / tr.entry) * d;
   let ret = tr.leverage * move - S.spread_pct / 100;
@@ -38,6 +38,7 @@ export function evaluate(tr, bars, now, S) {
     if (sess[u] !== sess[k]) return settleAt(tr, bars.c[last], 'Handelsschluss', bars.t[last] + BAR, S);
     if (bars.t[u] < firstFull) continue;
     last = u;
+    if (tr.max_hold_min && bars.t[u] >= tr.opened + tr.max_hold_min * 60e3) return settleAt(tr, bars.o[u], 'Haltedauer', bars.t[u], S);
     const lo = bars.l[u], hi = bars.h[u];
     const hitKo = d > 0 ? lo <= tr.ko : hi >= tr.ko;
     const hitStop = d > 0 ? lo <= tr.stop : hi >= tr.stop;
@@ -88,7 +89,8 @@ export function openTrades(state, top, S, log = console.log, now = Date.now()) {
     if (amount < 1) continue;
     amount = Math.round(amount * 100) / 100;
     const tr = { id: `${x.symbol}-${now}`, symbol: x.symbol, side: d > 0 ? 'long' : 'short', leverage: L, entry, stop, target, ko,
-      amount, risk_amount: amount * lossFrac, opened: now, score: x.score, hist_avg_r: x.calibration.avgR, hist_n: x.calibration.n };
+      amount, risk_amount: amount * lossFrac, opened: now, score: x.score, hist_avg_r: x.calibration.avgR, hist_n: x.calibration.n,
+      max_hold_min: S.max_hold_min || null };
     state.open.push(tr); openSyms.add(x.symbol); committed += amount;
     log(`Eröffnet ${x.symbol} ${tr.side} ${L}x: Einsatz ${amount.toFixed(0)} ${state.currency}, Stop ${stop.toFixed(2)}, Ziel ${target.toFixed(2)}`);
   }

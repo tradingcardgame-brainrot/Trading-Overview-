@@ -41,7 +41,7 @@ function showView(v) {
   document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('active', b.dataset.view === v));
   document.querySelectorAll('.view').forEach((s) => s.classList.toggle('active', s.id === 'view-' + v));
   if (v === 'scan') loadScan();
-  if (v === 'paper') loadPaper();
+  if (v === 'paper') { loadSession(); loadPaper(); }
   if (v === 'trades') renderTrades($('#tradesBox'), openFromTrades);
   if (v === 'settings') fillSettings();
   if (v === 'live') panels.forEach((p) => p.chart.draw());
@@ -291,6 +291,88 @@ async function loadScan() {
       ${scanControls()}</div>`;
     bindScanControls();
   }
+}
+
+// ---------- Spielgeld-Session (läuft auf GitHub Actions) ----------
+const ghHeaders = () => ({ Accept: 'application/vnd.github+json', ...(S.ghToken ? { Authorization: `Bearer ${S.ghToken}` } : {}) });
+async function repoFile(path) {
+  if (S.ghToken && S.repo) {
+    const r = await fetch(`https://api.github.com/repos/${S.repo}/contents/${path}?ref=main&t=${Date.now()}`, { headers: { ...ghHeaders(), Accept: 'application/vnd.github.raw+json' } });
+    if (r.ok) return r.json();
+  }
+  const r = await fetch(S.repo ? `https://raw.githubusercontent.com/${S.repo}/main/${path}?t=${Date.now()}` : path.replace('site/', ''));
+  if (!r.ok) return null;
+  return r.json();
+}
+async function sessionRun() {
+  const r = await fetch(`https://api.github.com/repos/${S.repo}/actions/workflows/session.yml/runs?per_page=1`, { headers: ghHeaders() });
+  return (await r.json()).workflow_runs?.[0] || null;
+}
+async function startSession(hours, capital, out) {
+  if (!S.ghToken || !S.repo) { out.innerHTML = '<span class="y">Erst den GitHub-Schlüssel in ⚙︎ → GitHub eintragen.</span>'; return; }
+  out.textContent = 'Starte …';
+  const r = await fetch(`https://api.github.com/repos/${S.repo}/actions/workflows/session.yml/dispatches`, { method: 'POST', headers: ghHeaders(),
+    body: JSON.stringify({ ref: 'main', inputs: { hours: String(hours), capital: String(capital) } }) });
+  if (r.status === 204) { out.innerHTML = '<span class="g">Session gestartet ✓ – erste Werte in ca. 5–10 Minuten. Du kannst die App schließen, sie läuft auf GitHub weiter.</span>'; SAVE('tr_session_started', Date.now()); }
+  else { const js = await r.json().catch(() => ({})); out.innerHTML = `<span class="r">Fehler ${r.status}: ${esc(js.message || '')}${r.status === 403 || r.status === 401 ? ' – Schlüssel braucht „Actions: Read and write“' : ''}</span>`; }
+}
+async function stopSession(out) {
+  try {
+    const run = await sessionRun();
+    if (!run || run.status === 'completed') { out.textContent = 'Keine laufende Session gefunden.'; return; }
+    const r = await fetch(`https://api.github.com/repos/${S.repo}/actions/runs/${run.id}/cancel`, { method: 'POST', headers: ghHeaders() });
+    out.innerHTML = r.status === 202 ? '<span class="y">Session wird gestoppt. Der letzte gespeicherte Stand bleibt sichtbar.</span>' : `<span class="r">Stoppen fehlgeschlagen (${r.status})</span>`;
+  } catch (e) { out.textContent = e.message; }
+}
+let sessTimer = null;
+async function loadSession() {
+  const box = $('#sessionBox');
+  clearTimeout(sessTimer);
+  let st = null, hist = [], run = null;
+  try { st = await repoFile('site/data/session.json'); } catch {}
+  try { hist = (await repoFile('site/data/sessions.json')) || []; } catch {}
+  try { if (S.ghToken && S.repo) run = await sessionRun(); } catch {}
+  const running = run && run.status !== 'completed';
+  const justStarted = Date.now() - LS('tr_session_started', 0) < 12 * 60e3;
+  const cur = st?.currency || 'RT';
+  const c = (x) => (x > 0 ? 'g' : x < 0 ? 'r' : 'y');
+  let live = '';
+  if (st) {
+    const pl = st.equity - st.start_capital, closed = st.closed || [], wins = closed.filter((t) => t.pnl > 0).length;
+    const stale = st.status === 'läuft' && !running && Date.now() - st.updated > 20 * 60e3;
+    const label = st.status === 'beendet' ? 'beendet' : stale ? 'gestoppt' : 'läuft';
+    live = `<div class="kv">Letzte Session: <b>${label}</b> · Start ${new Date(st.started).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} · ${st.hours} h
+      ${label === 'läuft' ? `· endet ${new Date(st.endsAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}` : ''} · Stand ${new Date(st.updated).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</div>
+      <div class="stats" style="margin-top:8px">
+        <div class="stat"><div class="k">Kontostand</div><div class="v ${c(pl)}">${fmt(st.equity, 0)} ${cur}</div><div class="k">Start ${fmt(st.start_capital, 0)}</div></div>
+        <div class="stat"><div class="k">Gewinn/Verlust</div><div class="v ${c(pl)}">${pl >= 0 ? '+' : ''}${fmt(pl, 0)} (${((pl / st.start_capital) * 100).toFixed(2)} %)</div></div>
+        <div class="stat"><div class="k">Trades</div><div class="v">${closed.length}</div><div class="k">offen ${(st.open || []).length} · Gewinner ${wins}</div></div>
+      </div>
+      <canvas id="sessCurve" style="width:100%;height:140px;margin-top:8px"></canvas>
+      ${(st.open || []).length ? `<div class="tablewrap"><table><tr><th>Offen</th><th>Einstieg</th><th>Stop</th><th>Ziel</th><th>Einsatz</th></tr>${st.open.map((t) => `<tr><td><b>${esc(t.symbol)}</b> ${t.side === 'long' ? 'L' : 'S'} ${t.leverage}x</td><td>${fmt(t.entry)}</td><td class="r">${fmt(t.stop)}</td><td class="g">${fmt(t.target)}</td><td>${fmt(t.amount, 0)}</td></tr>`).join('')}</table></div>` : ''}
+      ${closed.length ? `<div class="tablewrap"><table><tr><th>Geschlossen</th><th>Ausstieg</th><th>R</th><th>${cur}</th></tr>${closed.slice().reverse().map((t) => `<tr><td><b>${esc(t.symbol)}</b> ${t.side === 'long' ? 'L' : 'S'} ${t.leverage}x</td><td>${esc(t.exit_reason)}</td><td class="${c(t.r)}">${t.r >= 0 ? '+' : ''}${t.r.toFixed(2)}</td><td class="${c(t.pnl)}">${t.pnl >= 0 ? '+' : ''}${fmt(t.pnl, 0)}</td></tr>`).join('')}</table></div>` : ''}
+      <details><summary>Protokoll</summary><pre class="small" style="white-space:pre-wrap">${esc((st.log || []).slice(-25).join('\n'))}</pre></details>`;
+  }
+  const histRows = hist.slice().reverse().slice(0, 10).map((h) => { const p = h.end_equity - h.start_capital;
+    return `<tr><td>${new Date(h.started).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</td><td>${h.hours} h</td><td>${h.trades}</td><td class="${c(p)}">${p >= 0 ? '+' : ''}${((p / h.start_capital) * 100).toFixed(2)} %</td></tr>`; }).join('');
+  box.innerHTML = `<div class="card"><h2>Spielgeld-Session</h2>
+    <p class="muted small">Handelt für die gewählte Zeit automatisch mit Spielgeld nach den Radar-Signalen (nur grüne Signale, Regeln wie im Depot). Läuft auf GitHub weiter, auch wenn dein Handy gesperrt ist. Werte aktualisieren sich etwa alle 10 Minuten.</p>
+    ${running || justStarted ? `<p><span class="badge live">läuft</span> ${run ? `seit ${new Date(run.created_at).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}` : ''}</p>
+      <div class="row-btns"><button id="sessStop">Session stoppen</button><button id="sessReload">Aktualisieren</button></div>`
+    : `<div class="form"><label>Dauer<select id="sessHours">${[1, 2, 3, 4, 5].map((h) => `<option value="${h}" ${h === 3 ? 'selected' : ''}>${h} Stunde${h > 1 ? 'n' : ''}</option>`).join('')}</select></label>
+      <label>Startkapital ${cur}<input id="sessCap" type="number" step="500" value="10000" inputmode="decimal"></label></div>
+      <div class="row-btns"><button id="sessStart" class="primary">▶ Session starten</button></div>`}
+    <div id="sessOut" class="small" style="margin-top:6px"></div>
+    <p class="muted small">Tipp: US-Aktien nur ca. 15:30–22:00 Uhr, deutsche 9:00–17:30 Uhr. Außerhalb findet die Session keine Kandidaten.</p>
+    ${live}
+    ${histRows ? `<h3>Frühere Sessions</h3><div class="tablewrap"><table><tr><th>Start</th><th>Dauer</th><th>Trades</th><th>Ergebnis</th></tr>${histRows}</table></div>` : ''}</div>`;
+  const out = $('#sessOut');
+  $('#sessStart')?.addEventListener('click', () => startSession(+$('#sessHours').value, +$('#sessCap').value || 10000, out).then(() => setTimeout(loadSession, 4000)));
+  $('#sessStop')?.addEventListener('click', () => stopSession(out));
+  $('#sessReload')?.addEventListener('click', loadSession);
+  if (st && $('#sessCurve')) drawCurve($('#sessCurve'), (st.curve || []).slice(1), st.start_capital);
+  if (!S.ghToken) out.innerHTML = '<span class="y">Zum Starten einmalig den GitHub-Schlüssel in ⚙︎ → GitHub eintragen.</span>';
+  if ($('#view-paper').classList.contains('active') && (running || justStarted)) sessTimer = setTimeout(loadSession, 60e3);
 }
 
 // ---------- Spielgeld-Depot ----------

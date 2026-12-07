@@ -21,6 +21,8 @@ on:
       - 'site/data/scan_latest.json'
       - 'site/data/scan_history.json'
       - 'site/data/universe.json'
+      - 'site/data/session.json'
+      - 'site/data/sessions.json'
 
 permissions:
   contents: write
@@ -35,9 +37,6 @@ jobs:
   radar:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
 
@@ -78,5 +77,14 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
+
+  # Veröffentlichen als eigener Job (von GitHub empfohlen, zuverlässiger)
+  deploy:
+    needs: radar
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
         uses: actions/deploy-pages@v4

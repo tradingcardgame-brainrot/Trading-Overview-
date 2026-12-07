@@ -1,0 +1,34 @@
+name: Spielgeld-Session
+
+on:
+  workflow_dispatch:
+    inputs:
+      hours:
+        description: 'Dauer in Stunden (max. 5,5)'
+        default: '3'
+      capital:
+        description: 'Startkapital (Spielgeld)'
+        default: '10000'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: radar-session
+  cancel-in-progress: true
+
+jobs:
+  session:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Git vorbereiten
+        run: |
+          git config user.name "trade-radar-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      - name: Session laufen lassen
+        run: node scripts/session.mjs "${{ inputs.hours }}" "${{ inputs.capital }}"

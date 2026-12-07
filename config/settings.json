@@ -23,6 +23,9 @@
   "top_n": 10,
   "concurrency": 6,
 
+  "session_max_hold_min": 120,
+  "session_scan_every_min": 60,
+
   "universe_sources": ["sp500", "nasdaq100", "dax", "mdax"],
   "extra_symbols": [],
   "snapshot_symbols": ["SAP.DE", "RHM.DE", "SIE.DE"]
