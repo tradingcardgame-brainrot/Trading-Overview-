@@ -303,7 +303,7 @@ async function loadScan() {
     const run = ghLink('actions/workflows/radar.yml');
     box.innerHTML = `${js.error ? `<div class="card" style="border-color:var(--r)"><b class="r">Scanner-Problem:</b> ${esc(js.error)}</div>` : ''}<div class="card"><h2>Top 10 – kurzfristige Hebel-Kandidaten</h2>
       <p class="muted small">Scan vom ${new Date(js.created).toLocaleString('de-DE')} · ${js.funnel.universe} Aktien geprüft → ${js.funnel.stage1Pass} nach Filtern → ${js.funnel.stage2} im Detail-Backtest → Top ${js.top.length}.
-      Spread im Scan: ${js.settings.spread_pct} % bei ${js.settings.leverage}x. ${js.errors ? js.errors + ' Abrufe fehlgeschlagen.' : ''}</p>
+      Spread im Scan: ${js.settings.spread_pct} % bei ${js.settings.leverage}x. Kursquelle: ${esc(js.source || 'Yahoo')}. ${js.errors ? js.errors + ' Abrufe fehlgeschlagen.' : ''}</p>
       <div class="tablewrap"><table><tr><th>Aktie</th><th>Kurs</th><th>Richtung</th><th>Score</th><th>Treffer · Ø</th><th>CRV</th><th>Hebel</th><th>Muster</th></tr>${rows || '<tr><td colspan=8>Keine Aktie erfüllt gerade die Kriterien.</td></tr>'}</table></div>
       <p class="small">Zeile antippen = als Chart öffnen.</p>${scanControls()}
       <p class="muted small">Vor 15:30 Uhr findet der Scanner nur deutsche Aktien (US-Börse noch zu).</p>

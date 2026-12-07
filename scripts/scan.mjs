@@ -1,6 +1,6 @@
 // Schnell-Scanner: 500–1000 Aktien -> Filter -> Detail-Backtest -> Top 10 für kurzfristige Hebeltrades.
 import fs from 'node:fs';
-import { chart, pool, stats } from './yahoo.mjs';
+import { chart, pool, stats, prefetch, source } from './yahoo.mjs';
 import { build } from '../site/core/scoring.js';
 import { calibrate } from '../site/core/calibration.js';
 import { analyze, DEFAULT_CFG } from '../site/core/analyze.js';
@@ -16,6 +16,12 @@ const atrPct = (ind) => (ind.atr[ind.n - 1] / ind.c[ind.n - 1]) * 100;
 
 export async function scan(universe, S, log = console.log) {
   const t0 = Date.now();
+  if (source === 'alpaca') {
+    const n0 = universe.length;
+    universe = universe.filter((u) => !u.s.includes('.'));
+    log(`Kursquelle Alpaca: ${universe.length} US-Aktien (${n0 - universe.length} nicht-US übersprungen)`);
+    try { await prefetch(universe.map((u) => u.s), '5m', '5d'); } catch (e) { log('Alpaca-Abruf fehlgeschlagen: ' + e.message); }
+  } else log('Kursquelle Yahoo (keine Alpaca-Schlüssel hinterlegt)');
   // ---- Stufe 1: alle Aktien, 5 Tage 5-min-Kerzen ----
   const deadline = t0 + (S.stage1_max_min ?? 10) * 60e3;
   const okBefore = stats.ok;
@@ -51,6 +57,9 @@ export async function scan(universe, S, log = console.log) {
   log(`Stufe 1: ${universe.length} geprüft, ${s1.filter((x) => x?.pass).length} bestanden, ${errors} Fehler (${((Date.now() - t0) / 1000).toFixed(0)} s)`);
 
   // ---- Stufe 2: Detail mit 60 Tagen Historie + Tagestrend + Backtest ----
+  if (source === 'alpaca' && passed.length) {
+    try { await prefetch(passed.map((x) => x.s), '5m', '60d'); await prefetch(passed.map((x) => x.s), '1d', '1y'); } catch (e) { log('Alpaca-Abruf Stufe 2 fehlgeschlagen: ' + e.message); }
+  }
   const { results: s2 } = await pool(passed, Math.min(4, S.concurrency || 4), async (x) => {
     const [{ bars, meta }, d] = await Promise.all([chart(x.s, '5m', '60d'), chart(x.s, '1d', '1y').catch(() => null)]);
     const c = cfgFrom(S, fundScore(x.s));
@@ -78,7 +87,9 @@ export async function scan(universe, S, log = console.log) {
     created: Date.now(), durationS: Math.round((Date.now() - t0) / 1000),
     funnel: { universe: universe.length, stage1Pass: s1.filter((x) => x?.pass).length, stage2: passed.length, rejects },
     errors, settings: { spread_pct: S.spread_pct, leverage: S.leverage }, top,
-    error: blocked ? `Kursquelle (Yahoo) nicht erreichbar oder blockiert: ${stats.lastError}` : null,
+    source, error: blocked ? (source === 'yahoo'
+      ? 'Yahoo blockiert Anfragen von GitHub-Servern (HTTP 429). Lösung: kostenlose Alpaca-Schlüssel als GitHub-Secrets hinterlegen (siehe README).'
+      : `Alpaca liefert keine Daten: ${stats.lastError}`) : null,
     checked: s1.filter(Boolean).length,
   };
 }

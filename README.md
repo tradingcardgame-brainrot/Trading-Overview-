@@ -66,6 +66,16 @@ Alles wird an der vorgeschlagenen Richtung (LONG oder SHORT) gemessen:
 Deutsche Werte, die du verzögert sehen willst, in `config/settings.json → snapshot_symbols` eintragen.
 Ohne Finnhub-Key fragt die App Twelve Data alle 3 Minuten ab (Free-Limit 8/min, 800/Tag).
 
+## Kursquelle für Scanner, Depot und Session: Alpaca (einmalig einrichten)
+
+Yahoo blockiert Anfragen von GitHub-Servern (HTTP 429). Deshalb nutzt der Scanner **Alpaca** (kostenlos, US-Aktien,
+kein US-Wohnsitz nötig; gratis = volle Marktdaten 15 min verzögert + Echtzeit der Börse IEX):
+1. alpaca.markets → Sign up → im Dashboard (Paper Trading) **API Keys → Generate** → *Key ID* und *Secret Key* kopieren.
+2. Repo → **Settings → Secrets and variables → Actions → New repository secret**:
+   `ALPACA_KEY_ID` = Key ID, dann noch einmal `ALPACA_SECRET_KEY` = Secret Key.
+3. In der App: Scanner → „Scanner jetzt starten“.
+Deutsche Aktien sind darüber nicht verfügbar.
+
 ## Scanner + Spielgeld-Depot (GitHub Actions)
 
 Läuft automatisch Mo–Fr (Zeiten in `.github/workflows/radar.yml`, UTC):

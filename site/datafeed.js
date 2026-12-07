@@ -80,7 +80,7 @@ export class DataFeed {
       entry = await this._snapshot(sym);
       if (!entry) throw Object.assign(new Error(isUS(sym)
         ? 'Kein Twelve-Data-Key eingetragen (⚙︎) und noch keine verzögerten Scanner-Daten vorhanden.'
-        : 'Für deutsche/europäische Aktien gibt es keine kostenlosen Live-Daten – nur verzögerte Daten über den Scanner.'), { canSnapshot: true });
+        : 'Für deutsche/europäische Aktien gibt es aktuell keine kostenlose Kursquelle, die hier funktioniert (Twelve Data gratis = nur US, Yahoo blockiert GitHub). Bitte US-Werte nutzen.'), { canSnapshot: isUS(sym) });
     }
     if (!entry.bars.t.length) throw new Error('Keine Kursdaten erhalten');
     this.store.set(sym, entry);

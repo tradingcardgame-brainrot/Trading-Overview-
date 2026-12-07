@@ -1,4 +1,17 @@
-// Kursdaten für den Scanner (läuft auf GitHub Actions, nicht im Browser): Yahoo-Chart-Schnittstelle.
+// Kursdaten für den Scanner (läuft auf GitHub Actions, nicht im Browser).
+// Bevorzugt Alpaca (wenn Schlüssel als Secrets hinterlegt), sonst Yahoo-Chart-Schnittstelle.
+import * as alp from './alpaca.mjs';
+export const source = alp.enabled ? 'alpaca' : 'yahoo';
+const rangeDays = (r) => { const n = parseInt(r, 10) || 5; return r.endsWith('y') ? 370 * n : Math.ceil(n * 1.45) + 3; };
+const cache = new Map();
+/** Alpaca: viele Symbole auf einmal laden (spart Anfragen). Ohne Alpaca: nichts tun. */
+export async function prefetch(symbols, interval, range) {
+  if (!alp.enabled) return;
+  const us = [...new Set(symbols.filter((s) => !s.includes('.')))];
+  const r = await alp.barsMany(us, interval, rangeDays(range));
+  const t = Date.now();
+  for (const [s, b] of Object.entries(r)) cache.set(`${s}|${interval}|${range}`, { t, v: { bars: b, meta: { name: '' } } });
+}
 // Inoffiziell – kann sich ändern oder drosseln. Jede Anfrage hat ein Zeitlimit; Fehler werden je Aktie übersprungen.
 let fetchImpl = (...a) => fetch(...a);
 export const setFetch = (f) => { fetchImpl = f; };
@@ -27,6 +40,16 @@ async function getSession() {
 }
 
 export async function chart(sym, interval, range) {
+  const ck = cache.get(`${sym}|${interval}|${range}`);
+  if (ck && Date.now() - ck.t < 120e3) { if (ck.v.bars.t.length) { stats.ok++; return ck.v; } stats.fail++; throw new Error('keine Daten'); }
+  if (alp.enabled) {
+    if (sym.includes('.')) { stats.fail++; throw new Error('nicht-US-Aktie: über Alpaca nicht verfügbar'); }
+    try {
+      const b = (await alp.barsMany([sym], interval, rangeDays(range)))[sym];
+      if (!b || !b.t.length) throw new Error('keine Daten (Alpaca)');
+      stats.ok++; return { bars: b, meta: { name: '' } };
+    } catch (e) { stats.fail++; stats.lastError = `${sym}: ${e.message}`; throw e; }
+  }
   const s = await getSession();
   const host = Math.random() < 0.5 ? 'query1' : 'query2';
   const url = `https://${host}.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?interval=${interval}&range=${range}&includePrePost=false${s.crumb ? '&crumb=' + encodeURIComponent(s.crumb) : ''}`;

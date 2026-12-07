@@ -67,6 +67,8 @@ jobs:
         run: node scripts/run.mjs ${{ steps.mode.outputs.mode }}
         env:
           SNAPSHOT_SYMBOLS: ${{ inputs.symbols }}
+          ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
 
       - name: Ergebnisse ins Repo speichern
         run: |
