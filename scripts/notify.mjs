@@ -43,6 +43,7 @@ const dot = (c) => (c === '#22c55e' ? '🟢' : c === '#ef4444' ? '🔴' : '🟡'
 
 export function scanMessage(out, siteUrl) {
   if (out.error) return `⚠️ <b>Scanner-Problem</b>\n${esc(out.error)}`;
+  if (out.marketClosed) return `📡 <b>Scanner</b>: US-Börse ist gerade geschlossen – kein Scan. Reguläre Handelszeit: 15:30–22:00 Uhr (deutsche Zeit, Ausnahmen bei Zeitumstellung/Feiertagen).`;
   if (!out.top.length) return `📡 <b>Scanner</b>: ${out.funnel.universe} Aktien geprüft – aktuell keine Kandidaten (Börse zu oder keine stimmigen Signale).`;
   const lines = out.top.map((x, i) => {
     const ci = x.calibration;

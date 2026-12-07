@@ -331,12 +331,12 @@ async function loadScan() {
       <td class="muted small">${(x.patterns || []).join(', ')}</td></tr>`;
     }).join('');
     const run = ghLink('actions/workflows/radar.yml');
-    box.innerHTML = `${js.error ? `<div class="card" style="border-color:var(--r)"><b class="r">Scanner-Problem:</b> ${esc(js.error)}</div>` : ''}<div class="card"><h2>Top 10 – kurzfristige Hebel-Kandidaten</h2>
+    box.innerHTML = `${js.error ? `<div class="card" style="border-color:var(--r)"><b class="r">Scanner-Problem:</b> ${esc(js.error)}</div>` : ''}${js.marketClosed ? `<div class="card" style="border-color:var(--y)"><b class="y">US-Börse war beim letzten Scan geschlossen</b> – deshalb keine Kandidaten. Starte den Scanner zwischen 15:30 und 22:00 Uhr deutscher Zeit.</div>` : ''}<div class="card"><h2>Top 10 – kurzfristige Hebel-Kandidaten</h2>
       <p class="muted small">Scan vom ${new Date(js.created).toLocaleString('de-DE')} · ${js.funnel.universe} Aktien geprüft → ${js.funnel.stage1Pass} nach Filtern → ${js.funnel.stage2} im Detail-Backtest → Top ${js.top.length}.
       Spread im Scan: ${js.settings.spread_pct} % bei ${js.settings.leverage}x. Kursquelle: ${esc(js.source || 'Yahoo')}. ${js.errors ? js.errors + ' Abrufe fehlgeschlagen.' : ''}</p>
       <div class="tablewrap"><table><tr><th>Aktie</th><th>Kurs</th><th>Richtung</th><th>Score</th><th>Treffer · Ø</th><th>CRV</th><th>Hebel</th><th>Muster</th></tr>${rows || '<tr><td colspan=8>Keine Aktie erfüllt gerade die Kriterien.</td></tr>'}</table></div>
       <p class="small">Zeile antippen = als Chart öffnen.</p>${scanControls()}
-      <p class="muted small">Vor 15:30 Uhr findet der Scanner nur deutsche Aktien (US-Börse noch zu).</p>
+      <p class="muted small">Der Scanner prüft nur US-Aktien und findet nur während der US-Handelszeit (15:30–22:00 Uhr deutscher Zeit) etwas. Automatische Scans: ca. 16:20 und 19:30 Uhr.</p>
       <p class="muted small">Ablauf: 1) Liquidität, Kurs ≥ 5, passende Schwankung (ATR) → 2) Signal-Score, Chance/Risiko, Hebel mit KO hinter dem Stop → 3) Backtest je Aktie (60 Tage, nach Spread) → Rang nach Ø R und Score-Stärke.</p></div>`;
     box.querySelectorAll('tr.click').forEach((tr) => (tr.onclick = () => { showView('live'); addSymbol(tr.dataset.s); }));
     bindScanControls();

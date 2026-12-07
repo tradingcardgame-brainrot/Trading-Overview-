@@ -20,6 +20,17 @@ export async function scan(universe, S, log = console.log) {
     const n0 = universe.length;
     universe = universe.filter((u) => !u.s.includes('.'));
     log(`Kursquelle Alpaca: ${universe.length} US-Aktien (${n0 - universe.length} nicht-US übersprungen)`);
+    // Vorabprüfung: ist die US-Börse überhaupt offen? (spart ~4 min Abruf, wenn nicht)
+    try {
+      const { bars } = await chart('SPY', '5m', '5d');
+      const n = bars.t.length, age = n ? (Date.now() - bars.t[n - 1]) / 60000 : 1e9;
+      if (age > 30) {
+        log(`US-Börse geschlossen (letzte SPY-Kerze vor ${Math.round(age)} min) – Scan übersprungen.`);
+        return { created: Date.now(), durationS: Math.round((Date.now() - t0) / 1000), marketClosed: true,
+          funnel: { universe: universe.length, stage1Pass: 0, stage2: 0, rejects: { 'Markt geschlossen': universe.length } },
+          errors: 0, settings: { spread_pct: S.spread_pct, leverage: S.leverage }, top: [], source, error: null, checked: 0 };
+      }
+    } catch (e) { log('SPY-Vorabprüfung fehlgeschlagen (' + e.message + ') – scanne trotzdem.'); }
     try { await prefetch(universe.map((u) => u.s), '5m', '5d'); } catch (e) { log('Alpaca-Abruf fehlgeschlagen: ' + e.message); }
   } else log('Kursquelle Yahoo (keine Alpaca-Schlüssel hinterlegt)');
   // ---- Stufe 1: alle Aktien, 5 Tage 5-min-Kerzen ----
