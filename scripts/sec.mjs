@@ -5,11 +5,13 @@ import fs from 'node:fs';
 import { pool } from './yahoo.mjs';
 
 const DIR = 'site/data/fundamentals';
-const UA = process.env.SEC_USER_AGENT || `TradeRadar private research (${process.env.GITHUB_REPOSITORY || 'local'}) trade-radar-bot@users.noreply.github.com`;
+// SEC verlangt eine Kennung "Name E-Mail" (https://www.sec.gov/os/accessing-edgar-data); optional eigene per Secret SEC_USER_AGENT
+const owner = (process.env.GITHUB_REPOSITORY || 'trade-radar').split('/')[0];
+const UA = process.env.SEC_USER_AGENT || `TradeRadar ${owner}@users.noreply.github.com`;
 const MAX_AGE = 30 * 864e5;
 
 async function get(url) {
-  const r = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(30000) });
+  const r = await fetch(url, { headers: { 'User-Agent': UA, 'Accept-Encoding': 'gzip, deflate', Host: new URL(url).host }, signal: AbortSignal.timeout(30000) });
   if (!r.ok) throw Object.assign(new Error(`SEC HTTP ${r.status}`), { status: r.status });
   return r.json();
 }
