@@ -478,12 +478,25 @@ function drawCurve(cv, pts, start) {
   for (let i = 1; i < data.length; i++) { ctx.strokeStyle = data[i].equity >= start ? G : R; ctx.beginPath(); ctx.moveTo(X(i - 1), Yf(data[i - 1].equity)); ctx.lineTo(X(i), Yf(data[i].equity)); ctx.stroke(); }
 }
 
+async function loadKeyStatus() {
+  const box = $('#keyStatus'); if (!box) return;
+  try {
+    const st = await repoFile('site/data/status.json');
+    if (!st) { box.textContent = 'Schlüssel-Status: noch kein GitHub-Lauf.'; return; }
+    const m = (ok, name) => `<span class="${ok ? 'g' : 'r'}">${ok ? '✓' : '✗'} ${name}</span>`;
+    box.innerHTML = `GitHub-Secrets (Stand ${new Date(st.updated).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}):<br>
+      ${m(st.alpaca_key_id, 'ALPACA_KEY_ID')} · ${m(st.alpaca_secret_key, 'ALPACA_SECRET_KEY')} · ${m(st.telegram_bot_token, 'TELEGRAM_BOT_TOKEN')}
+      ${!st.alpaca_key_id || !st.alpaca_secret_key ? '<br><span class="y">Namen müssen exakt so heißen und unter „Repository secrets“ im Bereich <b>Actions</b> liegen.</span>' : ''}`;
+  } catch { box.textContent = ''; }
+}
+
 // ---------- Einstellungen ----------
 function fillSettings() {
   $('#sTd').value = S.tdKey; $('#sFh').value = S.fhKey; $('#sDemo').checked = S.demo; $('#sPoll').value = S.pollMin;
   $('#sSpread').value = S.spreadPct; $('#sLev').value = S.leverage; $('#sMaxLev').value = S.maxLeverage; $('#sMin').value = S.signalMinScore;
   $('#sColor').value = S.colorMode; $('#sRepo').value = S.repo;
   $('#sCap').value = S.capital; $('#sRisk').value = S.riskPct; $('#sGh').value = S.ghToken;
+  loadKeyStatus();
 }
 $('#sSave').onclick = () => {
   const reload = S.tdKey !== $('#sTd').value.trim() || S.fhKey !== $('#sFh').value.trim() || S.demo !== $('#sDemo').checked;

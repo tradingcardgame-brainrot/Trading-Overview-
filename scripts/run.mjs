@@ -23,15 +23,21 @@ export function tradeEvents(before, after, cur) {
 }
 
 const mode = process.argv[2] || 'scan';
+const D = 'site/data';
+fs.mkdirSync(`${D}/bars`, { recursive: true });
+// Status der Schlüssel (nur ja/nein, nie Werte) – wird in der App unter ⚙︎ angezeigt
+const keyStatus = { alpaca_key_id: !!process.env.ALPACA_KEY_ID, alpaca_secret_key: !!process.env.ALPACA_SECRET_KEY,
+  telegram_bot_token: !!process.env.TELEGRAM_BOT_TOKEN, telegram_chat_id: !!process.env.TELEGRAM_CHAT_ID, updated: Date.now() };
+console.log('Secrets gefunden:', JSON.stringify(keyStatus));
+fs.writeFileSync(`${D}/status.json`, JSON.stringify(keyStatus));
+
 if (mode === 'notify-test') {
   if (!tg.enabled) { console.log('Kein Secret TELEGRAM_BOT_TOKEN hinterlegt.'); process.exit(0); }
   const ok = await tg.send(`👋 <b>Trade Radar ist verbunden.</b>\nAb jetzt bekommst du hier deine Wächter-Alarme, die Scanner-Top-10 und die Spielgeld-Ergebnisse.${SITE ? '\n' + SITE : ''}`);
   console.log(ok ? 'Telegram-Testnachricht gesendet ✓' : 'Telegram-Testnachricht fehlgeschlagen');
   process.exit(0);
 }
-const D = 'site/data';
 const S = JSON.parse(fs.readFileSync('config/settings.json', 'utf8'));
-fs.mkdirSync(`${D}/bars`, { recursive: true });
 const readJson = (p, d) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return d; } };
 const writeJson = (p, v) => fs.writeFileSync(p, JSON.stringify(v));
 const round = (b) => ({ t: b.t, o: b.o.map(r4), h: b.h.map(r4), l: b.l.map(r4), c: b.c.map(r4), v: b.v });
