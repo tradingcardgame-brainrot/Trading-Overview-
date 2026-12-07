@@ -8,12 +8,12 @@ Läuft komplett ohne KI und ohne Tokens.
 
 ## Einrichtung (einmalig)
 
-1. **Öffentliches** GitHub-Repo anlegen, z. B. `trade-radar`, und diese Dateien hochladen.
+1. **Öffentliches** GitHub-Repo anlegen, (hier: `tradingcardgame-brainrot/Trading-Overview-`).
    (GitHub Pages ist im kostenlosen Plan nur für öffentliche Repos verfügbar. API-Keys landen nie im Repo.)
 2. Repo → **Settings → Pages → Source: „GitHub Actions“**.
 3. Repo → **Settings → Actions → General → Workflow permissions: „Read and write permissions“** → Save.
 4. Repo → **Actions → „Trade Radar“ → Run workflow** (Modus `site`). Nach ca. 1 Minute ist die App online unter
-   `https://DEINNAME.github.io/trade-radar/`.
+   `https://tradingcardgame-brainrot.github.io/Trading-Overview-/`.
 5. In der App unter ⚙︎ die beiden kostenlosen Keys eintragen:
    - **Twelve Data** (twelvedata.com → Sign up → API Keys): Kursverlauf + Echtzeit-Kurse US
    - **Finnhub** (finnhub.io → Get free API key): Echtzeit-Ticks per WebSocket (US)
