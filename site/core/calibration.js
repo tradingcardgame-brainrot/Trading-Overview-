@@ -38,20 +38,22 @@ export function makeSim(built, cfg = {}) {
       last = u;
       const hitStop = d > 0 ? ind.l[u] <= stop : ind.h[u] >= stop;
       const hitTgt = d > 0 ? ind.h[u] >= tgt : ind.l[u] <= tgt;
-      if (hitStop) { const r = ((stop - e) * d) / risk - costR; return { win: r > 0, r, exit: u }; }
-      if (hitTgt) return { win: true, r: ((tgt - e) * d) / risk - costR, exit: u };
+      if (hitStop) { const r = ((stop - e) * d) / risk - costR; return { win: r > 0, r, exit: u, costR, riskPct: (risk / e) * 100 }; }
+      if (hitTgt) return { win: true, r: ((tgt - e) * d) / risk - costR, exit: u, costR, riskPct: (risk / e) * 100 };
       if (man) { // Stop erst für die NÄCHSTE Kerze nachziehen (kein Blick in die Zukunft)
         best = d > 0 ? Math.max(best, ind.h[u]) : Math.min(best, ind.l[u]);
         stop = manageStop({ side: d > 0 ? 'long' : 'short', entry: e, stop0, stop, best }, ind.atr[u]).stop;
       }
     }
-    return { win: false, r: ((ind.c[last] - e) * d) / risk - costR, exit: last };
+    return { win: false, r: ((ind.c[last] - e) * d) / risk - costR, exit: last, costR, riskPct: (risk / e) * 100 };
   };
 }
 
 function stats(rs) {
   const n = rs.length, k = rs.filter((x) => x.win).length, [p, lo, hi] = wilson(k, n);
-  return { n, hits: k, hitRate: p, ciLow: lo, ciHigh: hi, avgR: n ? rs.reduce((s, x) => s + x.r, 0) / n : 0 };
+  const avgR = n ? rs.reduce((s, x) => s + x.r, 0) / n : 0, avgCostR = n ? rs.reduce((s, x) => s + (x.costR || 0), 0) / n : 0;
+  // grossR = Ergebnis VOR Spread/Gebühren, avgCostR = Kosten in R, stopPct = Ø Stop-Abstand in % vom Kurs
+  return { n, hits: k, hitRate: p, ciLow: lo, ciHigh: hi, avgR, grossR: avgR + avgCostR, avgCostR, stopPct: n ? rs.reduce((s, x) => s + (x.riskPct || 0), 0) / n : 0 };
 }
 
 function walk(n, warm, sim, dirAt) {

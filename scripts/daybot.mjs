@@ -128,6 +128,7 @@ while (true) {
       openTrades(state, evals.sort((a, b) => Math.abs(b.score) - Math.abs(a.score)), S, log, now);
       const openSyms = new Set(state.open.map((t) => t.symbol));
       bot.evals = evals.map((x) => ({ symbol: x.symbol, score: Math.round(x.score), avgR: x.calibration.avgR, n: x.calibration.n, rr: x.plan.rr,
+        grossR: x.calibration.grossR, costR: x.calibration.avgCostR, stopPct: x.calibration.stopPct,
         lev: x.bestLev, why: openSyms.has(x.symbol) ? 'offen' : whyNot(x, S) || 'erfüllt – Limit/Kapital' }));
       bot.evalsAt = now;
       if (state.open.length === n0 && (round % 3 === 0 || lastScan === now)) {

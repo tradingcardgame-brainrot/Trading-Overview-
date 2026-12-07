@@ -81,7 +81,8 @@ export function whyNot(x, S) {
   const ci = x.calibration || {}, f = (v) => (v >= 0 ? '+' : '') + v.toFixed(2);
   if (!x.direction || Math.abs(x.score) < S.paper_min_score) return `Score ${x.score > 0 ? '+' : ''}${x.score.toFixed(0)} (braucht ±${S.paper_min_score})`;
   if ((ci.n ?? 0) < S.paper_min_trades) return `nur ${ci.n ?? 0} vergleichbare Trades (braucht ${S.paper_min_trades})`;
-  if (ci.avgR == null || ci.avgR < S.paper_min_avg_r) return `hist. Ø ${ci.avgR != null ? f(ci.avgR) : '–'} R (braucht ${f(S.paper_min_avg_r)})`;
+  if (ci.avgR == null || ci.avgR < S.paper_min_avg_r) return `hist. Ø ${ci.avgR != null ? f(ci.avgR) : '–'} R (braucht ${f(S.paper_min_avg_r)})` +
+    (ci.grossR != null ? ` – vor Kosten ${f(ci.grossR)} R, Kosten ${ci.avgCostR.toFixed(2)} R bei Ø Stop ${ci.stopPct.toFixed(2)} %` : '');
   if (x.plan.rr < S.paper_min_rr) return `CRV ${x.plan.rr.toFixed(2)} (braucht ${S.paper_min_rr})`;
   if (!x.bestLev) return 'kein Hebel mit KO hinter Stop';
   return null;
