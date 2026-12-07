@@ -54,6 +54,10 @@ async function snapshots(list) {
   console.log(`Kursquelle: ok ${stats.ok}, Fehler ${stats.fail}, HTTP ${JSON.stringify(stats.http)}`);
 }
 
+if (process.env.ALPACA_KEY_ID) { // kurzer Verbindungstest der Kursquelle
+  try { const { latestPrice } = await import('./alpaca.mjs'); const q = await latestPrice('AAPL'); console.log(`Alpaca-Test: AAPL letzter Kurs ${q?.p} (${q ? new Date(q.t).toISOString() : '–'}) ✓`); }
+  catch (e) { console.log('Alpaca-Test fehlgeschlagen: ' + e.message); }
+}
 const universe = await refreshUniverse(`${D}/universe.json`, S);
 console.log(`Modus: ${mode}, Universum: ${universe.length} Aktien`);
 let state = readJson(`${D}/paper.json`, null) || newState(S);
