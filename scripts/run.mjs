@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import { refreshUniverse } from './universe.mjs';
 import { scan } from './scan.mjs';
 import { newState, settle, openTrades, rulesText } from './paper.mjs';
-import { chart, pool } from './yahoo.mjs';
+import { chart, pool, stats } from './yahoo.mjs';
 
 const mode = process.argv[2] || 'scan';
 const D = 'site/data';
@@ -23,7 +23,9 @@ async function snapshots(list) {
   await pool([...new Set(list)], 4, async (s) => {
     const [i, d] = await Promise.all([chart(s, '5m', '60d'), chart(s, '1d', '1y').catch(() => null)]);
     writeJson(`${D}/bars/${s}.json`, { created: Date.now(), bars: round(i.bars), daily: d ? round(d.bars) : null });
-  });
+    console.log(`  ✓ ${s}: ${i.bars.t.length} Kerzen, letzte ${new Date(i.bars.t[i.bars.t.length - 1]).toISOString()}`);
+  }).then(({ results }) => results.forEach((r, k) => r?.error && console.log(`  ✗ ${[...new Set(list)][k]}: ${r.error}`)));
+  console.log(`Kursquelle: ok ${stats.ok}, Fehler ${stats.fail}, HTTP ${JSON.stringify(stats.http)}`);
 }
 
 const universe = await refreshUniverse(`${D}/universe.json`, S);
