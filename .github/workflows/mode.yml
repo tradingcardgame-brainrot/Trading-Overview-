@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'safe = Standard, moderat = leicht riskant, risiko = High Risk'
+        description: 'safe = Standard, moderat = leicht riskant, risiko = High Risk, ultra = Ultra High Risk (lernt)'
         type: choice
-        options: [safe, moderat, risiko]
+        options: [safe, moderat, risiko, ultra]
         default: safe
 
 permissions:

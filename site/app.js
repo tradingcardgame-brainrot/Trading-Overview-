@@ -9,6 +9,7 @@ import { scoreFundamentals } from './core/fundamentals.js';
 import { initTrades, openPlanner, renderTrades, activeFor, liveSymbols } from './trades.js';
 import { G, Y, R, scoreColor, rrColor, ageColor, edgeColor, compColor, patternColor } from './core/colors.js';
 import { earningsInfo } from './core/earnings.js';
+import { topFeatures, featureText, LEARN } from './core/learn.js';
 import { fx, loadFx, loadEarnings, earnList, earnSource, computeRegime, marketBarHtml, INDEXES, warrantHtml, warrantShort, costCardHtml, typicalAmount } from './extras.js';
 
 // ---------- Einstellungen & Zustand ----------
@@ -394,7 +395,7 @@ async function loadPaper() {
   try {
     let P = await repoFile('site/data/paper.json').catch(() => null); // frisch aus dem Repo (Bot schreibt alle ~10 min)
     if (!P) { const r = await fetch(`data/paper.json?t=${Date.now()}`); if (!r.ok) throw new Error('noch keine Trades'); P = await r.json(); }
-    const [bot, modeFile, cfgAll] = await Promise.all([repoFile('site/data/bot.json').catch(() => null), repoFile('config/mode.json').catch(() => null), repoFile('config/settings.json').catch(() => null)]);
+    const [bot, modeFile, cfgAll, mem] = await Promise.all([repoFile('site/data/bot.json').catch(() => null), repoFile('config/mode.json').catch(() => null), repoFile('config/settings.json').catch(() => null), repoFile('site/data/memory.json').catch(() => null)]);
     const modeNow = modeFile?.mode || 'safe';
     const eq = P.equity, start = P.start_capital, pl = eq - start;
     const closed = P.closed || [], wins = closed.filter((t) => t.pnl > 0).length;
@@ -404,12 +405,12 @@ async function loadPaper() {
     const cur = P.currency || 'RT';
     const openRows = (P.open || []).map((t) => `<tr><td><b>${esc(t.symbol)}</b> ${t.side === 'long' ? 'LONG' : 'SHORT'} ${t.leverage}x</td><td>${new Date(t.opened).toLocaleString('de-DE')}</td>
       <td>${fmt(t.entry)}</td><td class="r">${fmt(t.stop)}</td><td class="g">${fmt(t.target)}</td><td>${fmt(t.amount, 0)} ${cur}</td></tr>`).join('');
-    const mTag = { safe: ['S', 'g'], moderat: ['M', 'y'], risiko: ['H', 'r'] };
+    const mTag = { safe: ['S', 'g'], moderat: ['M', 'y'], risiko: ['H', 'r'], ultra: ['U', 'r'] };
     const closedRows = closed.slice(-60).reverse().map((t) => `<tr><td><b>${esc(t.symbol)}</b> ${t.side === 'long' ? 'L' : 'S'} ${t.leverage}x <span class="${(mTag[t.mode || 'safe'] || mTag.safe)[1]} small" title="Modus">${(mTag[t.mode || 'safe'] || mTag.safe)[0]}</span></td>
       <td>${new Date(t.opened).toLocaleDateString('de-DE')}</td><td>${esc(t.exit_reason)}</td>
       <td class="${c(t.r)}">${t.r >= 0 ? '+' : ''}${t.r.toFixed(2)} R</td><td class="${c(t.pnl)}">${t.pnl >= 0 ? '+' : ''}${fmt(t.pnl, 0)} ${cur}</td></tr>`).join('');
     const spreadEdit = ghLink('edit/main/config/settings.json');
-    box.innerHTML = `${botCard(bot, P, modeNow, cfgAll?.modes)}<div class="card"><h2>Spielgeld-Depot <span class="muted small">(${esc(cur)} – ausgedachte Währung)</span></h2>
+    box.innerHTML = `${botCard(bot, P, modeNow, cfgAll?.modes, mem)}<div class="card"><h2>Spielgeld-Depot <span class="muted small">(${esc(cur)} – ausgedachte Währung)</span></h2>
       <div class="stats">
         <div class="stat"><div class="k">Kontostand</div><div class="v ${c(pl)}">${fmt(eq, 0)} ${cur}</div><div class="k">Start ${fmt(start, 0)}</div></div>
         <div class="stat"><div class="k">Gewinn/Verlust</div><div class="v ${c(pl)}">${pl >= 0 ? '+' : ''}${fmt(pl, 0)} (${((pl / start) * 100).toFixed(1)} %)</div></div>
@@ -431,16 +432,22 @@ async function loadPaper() {
 }
 // ---------- Dauer-Test-Bot (daybot.yml) + Modi (mode.yml) ----------
 const nyDayOf = (ms) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(ms));
-function botCard(bot, P, modeNow, cfgModes) {
+function botCard(bot, P, modeNow, cfgModes, mem) {
   const nyDay = nyDayOf(Date.now());
   const fresh = bot && Date.now() - bot.updated < 25 * 60e3;
   const st = !bot ? 'noch nie gelaufen' : bot.day !== nyDay ? 'wartet auf den nächsten Handelstag' : fresh && bot.status === 'läuft' ? 'läuft' : fresh && bot.status === 'wartet' ? 'wartet auf Börsenöffnung' : bot.status === 'Übergabe' ? 'Übergabe an zweiten Lauf' : bot.status === 'beendet' ? 'Handelstag beendet' : 'pausiert';
   const live = ['läuft', 'wartet auf Börsenöffnung', 'Übergabe an zweiten Lauf'].includes(st);
   const dayTrades = (P.closed || []).filter((t) => nyDayOf(t.opened) === nyDay);
   const pl = dayTrades.reduce((a, t) => a + t.pnl, 0), c = (x) => (x > 0 ? 'g' : x < 0 ? 'r' : 'y');
-  const modes = cfgModes || { safe: { label: 'Safe (Standard)' }, moderat: { label: 'Leicht riskant' }, risiko: { label: 'High Risk' } };
+  const modes = cfgModes || { safe: { label: 'Safe (Standard)' }, moderat: { label: 'Leicht riskant' }, risiko: { label: 'High Risk' }, ultra: { label: 'Ultra High Risk' } };
   const cur = modeNow || 'safe';
-  const btn = (k) => `<button data-mode="${k}" class="${k === cur ? 'on ' + (k === 'safe' ? 'g' : k === 'moderat' ? 'y' : 'r') : ''}">${esc(modes[k]?.label || k)}</button>`;
+  const btn = (k) => `<button data-mode="${k}" class="${k === cur ? 'on ' + (k === 'safe' ? 'g' : k === 'moderat' ? 'y' : 'r') : ''}">${k === 'ultra' ? '🎲 ' : ''}${esc(modes[k]?.label || k)}</button>`;
+  const tf = topFeatures(mem, 3, 5);
+  const fRow = (r) => `<tr><td class="small">${esc(featureText(r.key))}</td><td>${r.n}</td><td>${Math.round(r.win * 100)} %</td><td class="${c(r.avg)}">${r.avg >= 0 ? '+' : ''}${r.avg.toFixed(2)} R</td></tr>`;
+  const memHtml = mem && Object.keys(mem.f || {}).length ? `<details ${cur === 'ultra' ? 'open' : ''}><summary class="small">🧠 Gedächtnis: ${mem.seen?.length || 0} Trades gelernt, ${Object.keys(mem.f).length} Merkmale</summary>
+      ${tf.best.length ? `<div class="tablewrap"><table><tr><th>Läuft gut</th><th>n</th><th>Treffer</th><th>Ø</th></tr>${tf.best.map(fRow).join('')}</table></div>` : '<p class="muted small">Noch kein Merkmal mit ≥ 3 Trades.</p>'}
+      ${tf.worst.length ? `<div class="tablewrap"><table><tr><th>Läuft schlecht</th><th>n</th><th>Treffer</th><th>Ø</th></tr>${tf.worst.map(fRow).join('')}</table></div>` : ''}
+      <p class="muted small">Ultra entscheidet: ½ × Signal (|Score|/100) + ½ × Erfahrung (vorsichtiger Schnitt je Merkmal + Neugier-Bonus für Unbekanntes), gehandelt ab ${LEARN.threshold}. Gelernt wird aus allen Modi.</p></details>` : (cur === 'ultra' ? '<p class="muted small">🧠 Gedächtnis noch leer – füllt sich mit jedem abgeschlossenen Trade.</p>' : '');
   const by = {}; for (const t of P.closed || []) (by[t.mode || 'safe'] ||= []).push(t);
   const stats = Object.keys(modes).filter((k) => by[k]).map((k) => { const a = by[k], r = a.reduce((s, t) => s + t.r, 0) / a.length, sum = a.reduce((s, t) => s + t.pnl, 0);
     return `<tr><td>${esc(modes[k].label)}</td><td>${a.length}</td><td>${Math.round((a.filter((t) => t.pnl > 0).length / a.length) * 100)} %</td><td class="${c(r)}">${r >= 0 ? '+' : ''}${r.toFixed(2)} R</td><td class="${c(sum)}">${sum >= 0 ? '+' : ''}${fmt(sum, 0)}</td></tr>`; }).join('');
@@ -454,6 +461,7 @@ function botCard(bot, P, modeNow, cfgModes) {
       ${bot.evals?.length ? `<details ${live ? 'open' : ''}><summary class="small">Kandidaten & warum (nicht) gehandelt – Stand ${new Date(bot.evalsAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</summary><div class="tablewrap"><table><tr><th>Aktie</th><th>Score</th><th>hist. Ø</th><th>vor Kosten</th><th>n</th><th>Grund</th></tr>${bot.evals.map((e) =>
         `<tr><td><b>${esc(e.symbol)}</b></td><td>${e.score > 0 ? '+' : ''}${e.score}</td><td class="${c(e.avgR ?? 0)}">${e.avgR != null ? (e.avgR >= 0 ? '+' : '') + e.avgR.toFixed(2) + ' R' : '–'}</td><td class="${c(e.grossR ?? 0)}">${e.grossR != null ? (e.grossR >= 0 ? '+' : '') + e.grossR.toFixed(2) + ' R' : '–'}</td><td>${e.n ?? 0}</td><td class="small ${e.why === 'offen' ? 'g' : 'muted'}">${esc(e.why.split(' – ')[0])}</td></tr>`).join('')}</table></div></details>`
         : bot.candidates?.length ? `<div class="muted small">Kandidaten: ${bot.candidates.map((x) => esc(x.symbol)).join(', ')}</div>` : ''}` : ''}
+    ${memHtml}
     ${stats ? `<h3>Ergebnis je Modus (gesamt)</h3><div class="tablewrap"><table><tr><th>Modus</th><th>Trades</th><th>Treffer</th><th>Ø</th><th>Summe</th></tr>${stats}</table></div>` : ''}
     ${bot ? `<details><summary class="small">Protokoll</summary><pre class="small" style="white-space:pre-wrap">${esc((bot.log || []).slice(-30).join('\n'))}</pre></details>` : ''}
     <div class="row-btns"><button id="botReload">Aktualisieren</button></div></div>`;
@@ -466,6 +474,7 @@ function bindBot(box, modeNow) {
     if (k === modeNow) { out.textContent = 'Dieser Modus ist schon aktiv.'; return; }
     if (!S.ghToken || !S.repo) { out.innerHTML = '<span class="y">Erst den GitHub-Schlüssel in ⚙︎ eintragen.</span>'; return; }
     if (k === 'risiko' && !confirm('High Risk: mehr und riskantere Spielgeld-Trades (2,5 % Risiko, auch gegen den Markt und an Zahlen-Tagen). Umschalten?')) return;
+    if (k === 'ultra' && !confirm('Ultra High Risk: handelt ohne Backtest-Filter nach 50 % Signal + 50 % Erfahrung, 3 % Risiko pro Trade, bis 30 Trades/Tag. Laut Backtest ist anfangs mit Verlusten zu rechnen. Umschalten?')) return;
     out.textContent = 'Schalte um …';
     const st = await dispatch('mode.yml', { mode: k }).catch(() => 0);
     if (st !== 204) { out.innerHTML = `<span class="r">Fehler ${st}${st === 404 ? ' – Workflow noch nicht da, Seite in 1 min neu laden' : ''}</span>`; return; }

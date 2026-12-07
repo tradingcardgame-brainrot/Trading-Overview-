@@ -13,8 +13,9 @@ import { makeEvaluator } from './candidates.mjs';
 import { tradeEventsText } from './events.mjs';
 import * as tg from './notify.mjs';
 import { settingsFor, readMode } from './modes.mjs';
+import { newMemory, learn, decide, topFeatures, featureText } from '../site/core/learn.js';
 
-const D = 'site/data', PAPER = `${D}/paper.json`, BOT = `${D}/bot.json`;
+const D = 'site/data', PAPER = `${D}/paper.json`, BOT = `${D}/bot.json`, MEM = `${D}/memory.json`;
 const CYCLE = (+process.env.SESSION_CYCLE_SEC || 300) * 1000;
 const BUDGET = (+process.env.DAYBOT_MAX_MIN || 330) * 60e3; // Laufzeit dieses Laufs (GitHub-Limit 6 h)
 const NO_GIT = !!process.env.NO_GIT;
@@ -36,6 +37,8 @@ const setRules = () => (state.rules = `Modus ${S.mode_label}: ` + rulesText(S) +
 setRules();
 state.currency = S.currency || state.currency;
 const prevBot = readJson(BOT, {});
+const mem = readJson(MEM, null) || newMemory();
+const doLearn = () => { const k = learn(mem, state.closed); if (k) log(`Gedächtnis: ${k} Trade(s) eingelernt (${Object.keys(mem.f).length} Merkmale)`); };
 const bot = { day: today, status: 'startet', started: prevBot.day === today ? prevBot.started : t0, run: t0, updated: t0, log: prevBot.day === today ? prevBot.log || [] : [],
   candidates: prevBot.day === today ? prevBot.candidates || [] : [], regime: null, mode, dayStartEquity: prevBot.day === today ? prevBot.dayStartEquity : state.equity, toldStart: prevBot.day === today && prevBot.toldStart };
 const log = (m) => { const line = `${berlin(Date.now())}  ${m}`; console.log(line); bot.log.push(line); if (bot.log.length > 200) bot.log.shift(); };
@@ -44,9 +47,10 @@ function save(commit) {
   state.updated = bot.updated = Date.now();
   fs.writeFileSync(PAPER, JSON.stringify(state));
   fs.writeFileSync(BOT, JSON.stringify(bot));
+  fs.writeFileSync(MEM, JSON.stringify(mem));
   if (!commit || NO_GIT) return;
   try {
-    execSync(`git add ${PAPER} ${BOT}`, { stdio: 'ignore' });
+    execSync(`git add ${PAPER} ${BOT} ${MEM}`, { stdio: 'ignore' });
     execSync(`git commit -m "Test-Bot ${bot.status}: ${state.equity.toFixed(0)} ${state.currency}" || true`, { stdio: 'ignore', shell: '/bin/bash' });
     for (let a = 0; a < 5; a++) {
       try { execSync('git pull --rebase --autostash -q && git push -q', { stdio: 'ignore' }); return; } catch { execSync(`sleep ${3 * (a + 1)}`); }
@@ -56,6 +60,15 @@ function save(commit) {
 }
 async function notify(before) { for (const m of tradeEventsText(before, state, state.currency, '🤖 Test-Bot')) await tg.send(m); }
 const snap = () => JSON.parse(JSON.stringify({ open: state.open, closed: state.closed }));
+
+function ultraWhy(x, now) {
+  const d = decide(x, mem, now), f = (v) => (v >= 0 ? '+' : '') + v.toFixed(2);
+  const sum = `Signal ${d.sig.toFixed(2)}×½ + Erfahrung ${f(d.exp)}×½ = ${f(d.total)}`;
+  if (!d.go) return `${sum} (braucht ${0.15})`;
+  if (x.plan.rr < S.paper_min_rr) return `${sum}, aber CRV ${x.plan.rr.toFixed(2)} < ${S.paper_min_rr}`;
+  if (!x.bestLev) return `${sum}, aber kein Hebel mit KO hinter Stop`;
+  return `${sum} – erfüllt (Limit/Kapital)`;
+}
 
 // ---------- 1) Handelstag? Auf Öffnung warten ----------
 let { m, wd } = ny();
@@ -108,6 +121,7 @@ while (true) {
   const before = snap();
   try {
     if (state.open.length) await settle(state, S, log, now);
+    doLearn();
     if (m >= OPEN + 6 && now - lastScan > (S.session_scan_every_min ?? 60) * 60e3) { // erst ab 9:36 NY: erste Kerzen abwarten
       const out = await scan(universe, S, log);
       if (out.marketClosed) {
@@ -125,11 +139,11 @@ while (true) {
       const evals = [];
       for (const c of bot.candidates) { try { const e = await evaluate(c, regime); if (e) evals.push(e); } catch (e) { log(`${c.symbol}: ${e.message}`); } }
       const n0 = state.open.length;
-      openTrades(state, evals.sort((a, b) => Math.abs(b.score) - Math.abs(a.score)), S, log, now);
+      openTrades(state, evals.sort((a, b) => Math.abs(b.score) - Math.abs(a.score)), S, log, now, mem);
       const openSyms = new Set(state.open.map((t) => t.symbol));
       bot.evals = evals.map((x) => ({ symbol: x.symbol, score: Math.round(x.score), avgR: x.calibration.avgR, n: x.calibration.n, rr: x.plan.rr,
         grossR: x.calibration.grossR, costR: x.calibration.avgCostR, stopPct: x.calibration.stopPct,
-        lev: x.bestLev, why: openSyms.has(x.symbol) ? 'offen' : whyNot(x, S) || 'erfüllt – Limit/Kapital' }));
+        lev: x.bestLev, why: openSyms.has(x.symbol) ? 'offen' : S.learn ? ultraWhy(x, now) : whyNot(x, S) || 'erfüllt – Limit/Kapital' }));
       bot.evalsAt = now;
       if (state.open.length === n0 && (round % 3 === 0 || lastScan === now)) {
         const counts = {}; for (const e of bot.evals) { const k = e.why.split(' (')[0].replace(/[+−-]?\d+(\.\d+)?/g, '#'); counts[k] = (counts[k] || 0) + 1; }
@@ -147,6 +161,7 @@ while (true) {
 const before = snap();
 if (!closedDay) await sleep((+process.env.DAYBOT_CLOSE_WAIT_SEC || 90) * 1000); // letzte Kerzen abwarten
 await settle(state, S, log, Date.now());
+doLearn();
 for (const tr of [...state.open]) {
   try {
     const { bars } = await chart(tr.symbol, '5m', '5d');
@@ -155,6 +170,7 @@ for (const tr of [...state.open]) {
   } catch (e) { log(`${tr.symbol} konnte nicht glattgestellt werden: ${e.message}`); }
 }
 state.equity = state.start_capital + state.closed.reduce((s, t) => s + t.pnl, 0);
+doLearn();
 await notify(before);
 bot.status = 'beendet';
 const day = state.closed.filter((t) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(t.opened)) === today);
@@ -164,4 +180,6 @@ log(`Handelstag beendet: ${day.length} Trades, ${pl >= 0 ? '+' : ''}${pl.toFixed
 save(true);
 if (!closedDay) await tg.send(`🏁 <b>Test-Bot: Handelstag beendet</b> (Modus ${tg.esc(S.mode_label)})\n${day.length} Trades · ${wins} Gewinner · Ø ${avgR >= 0 ? '+' : ''}${avgR.toFixed(2)} R · ${pl >= 0 ? '+' : ''}${tg.f(pl, 0)} ${state.currency}\n` +
   `Depot ${tg.f(state.equity, 0)} ${state.currency} (insgesamt ${state.closed.length} Trades)` +
+  (() => { const tf = topFeatures(mem, 5, 3); return tf.best.length ? `\n🧠 Gelernt – läuft gut: ${tf.best.map((r) => `${tg.esc(featureText(r.key))} (${r.avg >= 0 ? '+' : ''}${r.avg.toFixed(2)} R, n=${r.n})`).join(' · ')}` +
+    (tf.worst.length ? `\nläuft schlecht: ${tf.worst.map((r) => `${tg.esc(featureText(r.key))} (${r.avg.toFixed(2)} R, n=${r.n})`).join(' · ')}` : '') : ''; })() +
   (day.length ? '\n' + day.map((t) => `${t.pnl >= 0 ? '✅' : '❌'} ${tg.esc(t.symbol)} ${t.side === 'long' ? 'L' : 'S'} ${t.leverage}x [${tg.esc(S0.modes?.[t.mode]?.label || 'Safe')}]: ${t.r >= 0 ? '+' : ''}${t.r.toFixed(2)} R (${tg.esc(t.exit_reason)})`).join('\n') : ''));

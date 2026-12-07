@@ -4,6 +4,7 @@
 import { chart } from './yahoo.mjs';
 import { sessions } from '../site/core/indicators.js';
 import { manageStop } from '../site/core/manage.js';
+import { decide, features } from '../site/core/learn.js';
 
 const BAR = 5 * 60e3;
 
@@ -93,7 +94,7 @@ export function qualifies(x, S) {
     ci.avgR != null && ci.avgR >= S.paper_min_avg_r && x.plan.rr >= S.paper_min_rr && x.bestLev;
 }
 
-export function openTrades(state, top, S, log = console.log, now = Date.now()) {
+export function openTrades(state, top, S, log = console.log, now = Date.now(), mem = null) {
   const openSyms = new Set(state.open.map((t) => t.symbol));
   // Tageslimits (wie in der App): max. Trades pro Tag und Pause nach Tagesverlust
   const day = (ms) => new Date(ms).toISOString().slice(0, 10), today = day(now);
@@ -102,10 +103,14 @@ export function openTrades(state, top, S, log = console.log, now = Date.now()) {
   let tradesToday = closedToday.length + state.open.filter((t) => day(t.opened) === today).length;
   if (S.day_loss_limit_pct && dayPnl <= -((state.equity - dayPnl) * S.day_loss_limit_pct) / 100) { log(`Tagesverlust-Limit (−${S.day_loss_limit_pct} %) erreicht – heute keine neuen Trades`); return; }
   let committed = state.open.reduce((s, t) => s + t.amount, 0);
+  // Ultra-Modus: 50 % Signal + 50 % Erfahrung entscheidet, beste Gesamt-Chance zuerst
+  const dec = new Map();
+  if (S.learn) { for (const x of top) dec.set(x.symbol, decide(x, mem, now)); top = [...top].sort((a, b) => dec.get(b.symbol).total - dec.get(a.symbol).total); }
   for (const x of top) {
     if (state.open.length >= S.max_open_positions) break;
     if (S.max_trades_day && tradesToday >= S.max_trades_day) { log(`Tageslimit ${S.max_trades_day} Trades erreicht`); break; }
-    if (openSyms.has(x.symbol) || !qualifies(x, S)) continue;
+    if (openSyms.has(x.symbol)) continue;
+    if (S.learn ? !(dec.get(x.symbol).go && x.plan.rr >= S.paper_min_rr && x.bestLev) : !qualifies(x, S)) continue;
     const L = Math.min(x.bestLev, S.max_leverage), d = x.direction;
     const entry = x.price, stop = x.plan.stop, target = x.plan.target;
     const ko = d > 0 ? entry * (1 - 1 / L) : entry * (1 + 1 / L);
@@ -116,8 +121,9 @@ export function openTrades(state, top, S, log = console.log, now = Date.now()) {
     amount = Math.round(amount * 100) / 100;
     const tr = { id: `${x.symbol}-${now}`, symbol: x.symbol, side: d > 0 ? 'long' : 'short', leverage: L, entry, stop, target, ko,
       amount, risk_amount: amount * lossFrac, opened: now, score: x.score, hist_avg_r: x.calibration.avgR, hist_n: x.calibration.n,
-      max_hold_min: S.max_hold_min || null, atr: x.atr || null, mode: S.mode_name || 'safe' };
+      max_hold_min: S.max_hold_min || null, atr: x.atr || null, mode: S.mode_name || 'safe', features: features(x, now),
+      decision: dec.has(x.symbol) ? { sig: +dec.get(x.symbol).sig.toFixed(3), exp: +dec.get(x.symbol).exp.toFixed(3), total: +dec.get(x.symbol).total.toFixed(3) } : null };
     state.open.push(tr); openSyms.add(x.symbol); committed += amount; tradesToday++;
-    log(`Eröffnet [${S.mode_label || 'Safe'}] ${x.symbol} ${tr.side} ${L}x: Einsatz ${amount.toFixed(0)} ${state.currency}, Stop ${stop.toFixed(2)}, Ziel ${target.toFixed(2)}`);
+    log(`Eröffnet [${S.mode_label || 'Safe'}] ${x.symbol} ${tr.side} ${L}x${tr.decision ? ` (Signal ${tr.decision.sig.toFixed(2)} + Erfahrung ${tr.decision.exp >= 0 ? '+' : ''}${tr.decision.exp.toFixed(2)})` : ''}: Einsatz ${amount.toFixed(0)} ${state.currency}, Stop ${stop.toFixed(2)}, Ziel ${target.toFixed(2)}`);
   }
 }

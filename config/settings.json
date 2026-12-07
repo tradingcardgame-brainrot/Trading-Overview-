@@ -81,6 +81,23 @@
       "regime_damp": 0.0,
       "top_n": 20,
       "scan_min_rr": 1.0
+    },
+    "ultra": {
+      "label": "Ultra High Risk",
+      "info": "Probiert Chancen aus: 50 % Signal + 50 % eigene Erfahrung. Unbekanntes wird getestet, aus jedem Ergebnis lernt der Bot für die nächsten Male. Ohne Backtest-Filter, 3 % Risiko.",
+      "paper_min_score": 25,
+      "paper_min_avg_r": -99,
+      "paper_min_trades": 0,
+      "paper_min_rr": 1.0,
+      "risk_per_trade_pct": 3.0,
+      "max_position_pct": 50,
+      "max_trades_day": 30,
+      "day_loss_limit_pct": 20,
+      "skip_earnings": false,
+      "regime_damp": 0.0,
+      "top_n": 20,
+      "scan_min_rr": 1.0,
+      "learn": true
     }
   }
 }

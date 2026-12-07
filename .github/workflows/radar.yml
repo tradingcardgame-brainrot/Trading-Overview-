@@ -28,6 +28,7 @@ on:
       - 'site/data/session.json'
       - 'site/data/sessions.json'
       - 'site/data/bot.json'
+      - 'site/data/memory.json'
       - 'site/data/earnings.json'
       - 'site/data/status.json'
       - 'site/data/fundamentals/**'

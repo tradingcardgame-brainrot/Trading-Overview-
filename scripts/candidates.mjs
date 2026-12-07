@@ -20,6 +20,7 @@ export function makeEvaluator(S) {
     const r = analyze(bars, entry.daily, cfgFrom(S, 0, { regime, earnings: c.earnings || null }), entry.cal);
     const ci = r.calibration;
     return { symbol: c.symbol, price: r.price, direction: r.direction, score: r.score, plan: r.plan, bestLev: r.bestLev?.leverage || null, atr: r.atr,
+      patterns: r.active.filter((p) => p.dir === r.direction).map((p) => p.key), regimeAgainst: r.regimeAgainst,
       calibration: { hitRate: ci.hitRate, avgR: ci.avgR, n: ci.n ?? 0, status: ci.status, grossR: ci.grossR, avgCostR: ci.avgCostR, stopPct: ci.stopPct } };
   };
 }
