@@ -1,0 +1,1 @@
+{"currency":"RT","start_capital":10000,"equity":10000,"open":[],"closed":[],"curve":[],"updated":1796639626131,"rules":"nur grüne Signale (|Score| ≥ 40, Ø ≥ 0.05 R bei n ≥ 30, CRV ≥ 1.2), Risiko 1 % pro Trade, max. 25 % Einsatz je Position, Spread 1 %, Hebel ≤ 20x, Ausstieg spätestens zum Handelsschluss"}
