@@ -1,0 +1,33 @@
+name: Trade-Wächter
+run-name: Wächter ${{ inputs.label }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      trade:
+        description: 'Trade als JSON (wird von der App gesetzt)'
+        required: true
+      label:
+        description: 'Anzeigename (Symbol + ID)'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Trade überwachen
+        run: node scripts/watch.mjs
+        env:
+          TRADE: ${{ inputs.trade }}
+          ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}

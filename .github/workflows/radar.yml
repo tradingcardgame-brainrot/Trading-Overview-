@@ -12,7 +12,7 @@ on:
       mode:
         description: 'scan = Scanner + Depot, settle = nur abrechnen, site = nur Website neu bauen'
         type: choice
-        options: [scan, settle, site]
+        options: [scan, settle, site, notify-test]
         default: scan
       symbols:
         description: 'Optional: Aktien für verzögerte Kurs-Schnappschüsse (z. B. RHM.DE, SAP)'
@@ -69,6 +69,8 @@ jobs:
           SNAPSHOT_SYMBOLS: ${{ inputs.symbols }}
           ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}
           ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
 
       - name: Ergebnisse ins Repo speichern
         run: |

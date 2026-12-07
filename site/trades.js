@@ -100,6 +100,7 @@ export function openPlanner(sym, sheetEl, openSheet) {
       <div class="warns">${warn.map(([c, t]) => `<div class="${cls(c)}">● ${esc(t)}</div>`).join('') || '<div class="g">● Alles stimmig</div>'}</div>
       <div class="card tr-hint"><b>So kaufst du in Trade Republic:</b> Suche ${esc(sym)} → Derivate → <b>Knock-out ${f.side === 'long' ? 'Long (Call)' : 'Short (Put)'}</b> → Hebel um <b>${f.leverage}x</b>,
         Knock-out-Schwelle ${f.side === 'long' ? 'unter' : 'über'} <b>${fmt(f.stop)}</b> (ideal um ${fmt(lev.ko)}) → für ca. <b>${fmt(f.amount, 0)} €</b> kaufen.</div>
+      <p class="muted small">${ctx.S.ghToken ? '📲 Beim Start läuft zusätzlich der Telegram-Wächter auf GitHub (meldet sich auch bei gesperrtem Handy, ca. 30–60 s Verzögerung).' : '📲 Für Telegram-Alarme bei geschlossener App: GitHub-Schlüssel in ⚙︎ eintragen.'}</p>
       <div class="row-btns"><button id="tpStart" class="primary">Trade starten</button><button id="tpCancel">Abbrechen</button></div>`;
     sheetEl.querySelectorAll('[data-side]').forEach((b) => (b.onclick = () => { f = { ...suggestion(sym, res, b.dataset.side), capital: f.capital, riskPct: f.riskPct }; render(); }));
     sheetEl.querySelectorAll('[data-k]').forEach((el) => (el.onchange = () => {
@@ -124,6 +125,7 @@ function startTrade(f, lev, res) {
     entryAt: f.entryMode === 'markt' ? now : null, entryFill: f.entryMode === 'markt' ? res.price : null, scoreAtStart: res.score };
   trades.push(t); save();
   ctx.ensureLoaded(t.symbol);
+  ctx.onTradeStarted?.(t);
   ctx.closeSheet();
   if (t.status === 'aktiv') alertUser(`${t.symbol}: JETZT ${t.side === 'long' ? 'KAUFEN (Long)' : 'KAUFEN (Short)'}`, `Knock-out ${t.side === 'long' ? 'Long' : 'Short'} ~${t.leverage}x, KO ~${fmt(t.ko)}, Einsatz ~${fmt(t.amount, 0)} €. Stop ${fmt(t.stop)}, Ziel ${fmt(t.target)}.`, 'buy');
   else ctx.status(`${t.symbol}: Trade wartet auf ${t.entryMode === 'limit' ? 'Limit' : 'Ausbruch'} bei ${fmt(t.entry)}`, 'ok');
@@ -149,6 +151,7 @@ function close(t, price, reason) {
 export function closeManual(id) {
   const t = trades.find((x) => x.id === id); if (!t) return;
   const lp = lastPrice(t.symbol);
+  ctx.onTradeStopped?.(t);
   if (t.status === 'wartet') { t.status = 'abgebrochen'; t.exitAt = Date.now(); save(); return; }
   close(t, lp ? lp.p : t.entryFill ?? t.entry, 'manuell beendet');
 }

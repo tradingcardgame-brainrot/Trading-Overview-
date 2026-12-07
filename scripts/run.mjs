@@ -7,8 +7,28 @@ import { refreshUniverse } from './universe.mjs';
 import { scan } from './scan.mjs';
 import { newState, settle, openTrades, rulesText } from './paper.mjs';
 import { chart, pool, stats } from './yahoo.mjs';
+import * as tg from './notify.mjs';
+
+const REPO = process.env.GITHUB_REPOSITORY || '';
+const SITE = REPO ? `https://${REPO.split('/')[0]}.github.io/${REPO.split('/')[1]}/` : '';
+export function tradeEvents(before, after, cur) {
+  const msgs = [];
+  const openedIds = new Set(before.open.map((t) => t.id));
+  for (const t of after.open) if (!openedIds.has(t.id))
+    msgs.push(`💼 <b>Spielgeld: ${tg.esc(t.symbol)} ${t.side === 'long' ? 'LONG' : 'SHORT'} ${t.leverage}x eröffnet</b>\nEinstieg ${tg.f(t.entry)} · Stop ${tg.f(t.stop)} · Ziel ${tg.f(t.target)} · Einsatz ${tg.f(t.amount, 0)} ${cur}`);
+  const closedBefore = new Set(before.closed.map((t) => t.id));
+  for (const t of after.closed) if (!closedBefore.has(t.id))
+    msgs.push(`${t.pnl >= 0 ? '✅' : '❌'} <b>Spielgeld: ${tg.esc(t.symbol)} geschlossen (${tg.esc(t.exit_reason)})</b>\nErgebnis ${t.pnl >= 0 ? '+' : ''}${tg.f(t.pnl, 0)} ${cur} (${t.r >= 0 ? '+' : ''}${t.r.toFixed(2)} R) · Kontostand ${tg.f(after.equity, 0)} ${cur}`);
+  return msgs;
+}
 
 const mode = process.argv[2] || 'scan';
+if (mode === 'notify-test') {
+  if (!tg.enabled) { console.log('Kein Secret TELEGRAM_BOT_TOKEN hinterlegt.'); process.exit(0); }
+  const ok = await tg.send(`👋 <b>Trade Radar ist verbunden.</b>\nAb jetzt bekommst du hier deine Wächter-Alarme, die Scanner-Top-10 und die Spielgeld-Ergebnisse.${SITE ? '\n' + SITE : ''}`);
+  console.log(ok ? 'Telegram-Testnachricht gesendet ✓' : 'Telegram-Testnachricht fehlgeschlagen');
+  process.exit(0);
+}
 const D = 'site/data';
 const S = JSON.parse(fs.readFileSync('config/settings.json', 'utf8'));
 fs.mkdirSync(`${D}/bars`, { recursive: true });
@@ -33,6 +53,7 @@ console.log(`Modus: ${mode}, Universum: ${universe.length} Aktien`);
 let state = readJson(`${D}/paper.json`, null) || newState(S);
 state.rules = rulesText(S); state.currency = S.currency || state.currency;
 
+const before = JSON.parse(JSON.stringify({ open: state.open, closed: state.closed }));
 if (mode === 'scan' || mode === 'settle') await settle(state, S);
 let top = readJson(`${D}/scan_latest.json`, { top: [] }).top;
 if (mode === 'scan') {
@@ -42,12 +63,14 @@ if (mode === 'scan') {
   openTrades(state, top, S);
   const slim = { ...out, top: top.map(({ _bars, _daily, ...x }) => x) };
   writeJson(`${D}/scan_latest.json`, slim);
+  if (S.telegram_scan !== false) await tg.send(tg.scanMessage(slim, SITE));
   const hist = readJson(`${D}/scan_history.json`, []);
   hist.push({ created: out.created, top: slim.top.map((x) => ({ s: x.symbol, d: x.direction, score: x.score, avgR: x.calibration.avgR })) });
   writeJson(`${D}/scan_history.json`, hist.slice(-200));
   for (const x of top) writeJson(`${D}/bars/${x.symbol}.json`, { created: Date.now(), bars: round(x._bars), daily: x._daily ? round(x._daily) : null });
 }
 writeJson(`${D}/paper.json`, state);
+for (const m of tradeEvents(before, state, state.currency)) await tg.send(m);
 const extra = (process.env.SNAPSHOT_SYMBOLS || '').split(/[\s,;]+/).map((x) => x.trim().toUpperCase()).filter(Boolean);
 await snapshots([...(S.snapshot_symbols || []), ...extra, ...(mode === 'scan' ? [] : top.map((x) => x.symbol))]);
 console.log(`Fertig. Depot: ${state.equity.toFixed(2)} ${state.currency}, offen: ${state.open.length}, abgeschlossen: ${state.closed.length}`);

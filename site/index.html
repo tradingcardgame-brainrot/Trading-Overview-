@@ -92,6 +92,21 @@
         <p class="muted">Der Schlüssel bleibt nur auf diesem Gerät und kann nur Workflows in diesem einen Repo starten.</p>
       </details>
     </div>
+    <div class="card">
+      <h2>Telegram-Benachrichtigungen</h2>
+      <p class="small">Nachrichten nur an dich: Wächter-Alarme für deine Trades (auch bei gesperrtem Handy), Scanner-Top-10 und Spielgeld-Ergebnisse.</p>
+      <details class="small"><summary>Einrichtung (3 min)</summary>
+        <ol>
+          <li>Telegram installieren → <b>@BotFather</b> suchen (blauer Haken) → <b>/newbot</b> → Name und Benutzername (endet auf „bot“).</li>
+          <li>Den Token kopieren (nicht in Chats teilen!).</li>
+          <li>Deinen neuen Bot öffnen und <b>/start</b> schicken.</li>
+          <li>GitHub → Repo → Settings → Secrets and variables → Actions → New repository secret: <b>TELEGRAM_BOT_TOKEN</b> = Token.</li>
+          <li>Hier auf „Telegram testen“ tippen.</li>
+        </ol>
+      </details>
+      <div class="row-btns"><button id="tgTest">Telegram testen</button></div>
+      <div id="tgOut" class="small" style="margin-top:6px"></div>
+    </div>
     <button id="sSave" class="primary">Speichern</button>
     <p class="muted small">Kein Anlageberater. Alle Prozentwerte sind historische Häufigkeiten, keine Garantie.</p>
   </section>

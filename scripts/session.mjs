@@ -11,6 +11,14 @@ import { chart } from './yahoo.mjs';
 import { build } from '../site/core/scoring.js';
 import { calibrate } from '../site/core/calibration.js';
 import { analyze } from '../site/core/analyze.js';
+import * as tg from './notify.mjs';
+
+function events(before, after, cur) {
+  const msgs = [], ob = new Set(before.open.map((t) => t.id)), cb = new Set(before.closed.map((t) => t.id));
+  for (const t of after.open) if (!ob.has(t.id)) msgs.push(`🎮 <b>Session: ${tg.esc(t.symbol)} ${t.side === 'long' ? 'LONG' : 'SHORT'} ${t.leverage}x</b>\nEinstieg ${tg.f(t.entry)} · Stop ${tg.f(t.stop)} · Ziel ${tg.f(t.target)} · Einsatz ${tg.f(t.amount, 0)} ${cur}`);
+  for (const t of after.closed) if (!cb.has(t.id)) msgs.push(`${t.pnl >= 0 ? '✅' : '❌'} <b>Session: ${tg.esc(t.symbol)} zu (${tg.esc(t.exit_reason)})</b> ${t.pnl >= 0 ? '+' : ''}${tg.f(t.pnl, 0)} ${cur} · Stand ${tg.f(after.equity, 0)} ${cur}`);
+  return msgs;
+}
 
 const hours = Math.min(5.5, Math.max(0.05, +process.argv[2] || 3));
 const capital = Math.max(100, +process.argv[3] || 10000);
@@ -59,10 +67,12 @@ async function evaluateCandidate(c) {
 
 const universe = await refreshUniverse(`${D}/universe.json`, S);
 log(`Session gestartet: ${hours} h, ${capital} ${state.currency}, ${universe.length} Aktien im Universum`);
+await tg.send(`▶️ <b>Spielgeld-Session gestartet</b>\n${hours} h · Startkapital ${tg.f(capital, 0)} ${state.currency} · endet ${new Date(end).toLocaleTimeString('de-DE', { timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit' })} Uhr`);
 let lastScan = 0, round = 0;
 while (true) {
   const now = Date.now();
   if (now >= end) break;
+  const snap = JSON.parse(JSON.stringify({ open: state.open, closed: state.closed }));
   try {
     if (state.open.length) await settle(state, S, log, now); // hängt selbst einen Kurvenpunkt an
     else state.curve.push({ t: now, equity: Math.round(state.equity * 100) / 100 });
@@ -79,6 +89,7 @@ while (true) {
     openTrades(state, evals.sort((a, b) => Math.abs(b.score) - Math.abs(a.score)), S, log, now);
     if (state.open.length === before && round % 3 === 0) log(`Runde ${round + 1}: ${evals.length} Kandidaten geprüft, kein grünes Signal`);
   } catch (e) { log('Fehler in Runde: ' + e.message); }
+  for (const m of events(snap, state, state.currency)) await tg.send(m);
   round++;
   save(round % 2 === 0); // alle ~10 min ins Repo
   await sleep(Math.max(5000, Math.min(CYCLE, end - Date.now())));
@@ -104,3 +115,6 @@ hist.push({ id: state.id, started: start, ended: Date.now(), hours, start_capita
   avgR: n ? state.closed.reduce((s, t) => s + t.r, 0) / n : 0 });
 fs.writeFileSync(HIST, JSON.stringify(hist.slice(-100)));
 save(true);
+const pl = state.equity - capital;
+await tg.send(`🏁 <b>Session beendet</b>\nErgebnis ${pl >= 0 ? '+' : ''}${tg.f(pl, 0)} ${state.currency} (${((pl / capital) * 100).toFixed(2)} %) · ${n} Trades, ${wins} Gewinner\n` +
+  state.closed.map((t) => `${t.pnl >= 0 ? '✅' : '❌'} ${tg.esc(t.symbol)} ${t.side === 'long' ? 'L' : 'S'} ${t.leverage}x: ${t.pnl >= 0 ? '+' : ''}${tg.f(t.pnl, 0)} (${tg.esc(t.exit_reason)})`).join('\n'));

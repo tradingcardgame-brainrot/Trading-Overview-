@@ -80,3 +80,13 @@ export async function barsMany(symbols, interval, days) {
   }
   return res;
 }
+
+/** Letzter Handelspreis (Echtzeit, Börse IEX) – für den Trade-Wächter. */
+export async function latestPrice(sym) {
+  const url = `https://data.alpaca.markets/v2/stocks/trades/latest?symbols=${encodeURIComponent(sym)}&feed=iex`;
+  const r = await fetch(url, { headers: { 'APCA-API-KEY-ID': KEY, 'APCA-API-SECRET-KEY': SECRET }, signal: AbortSignal.timeout(15000) });
+  if (!r.ok) throw new Error(`Alpaca HTTP ${r.status}`);
+  const js = await r.json();
+  const tr = js.trades?.[sym];
+  return tr ? { p: tr.p, t: Date.parse(tr.t) } : null;
+}

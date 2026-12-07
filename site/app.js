@@ -247,6 +247,36 @@ $('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') $('#
 
 function openFromTrades(sym) { showView('live'); if (!panels.has(sym)) addSymbol(sym); }
 
+// ---------- Telegram-Wächter (GitHub Actions) ----------
+const ghAuth = () => ({ Authorization: `Bearer ${S.ghToken}`, Accept: 'application/vnd.github+json' });
+async function dispatch(workflow, inputs) {
+  const r = await fetch(`https://api.github.com/repos/${S.repo}/actions/workflows/${workflow}/dispatches`, { method: 'POST', headers: ghAuth(), body: JSON.stringify({ ref: 'main', inputs }) });
+  return r.status;
+}
+async function startWatcher(t) {
+  if (!S.ghToken || !S.repo) return;
+  const keep = ['id', 'symbol', 'side', 'leverage', 'entryMode', 'entry', 'entryFill', 'entryAt', 'createdAt', 'stop', 'target', 'ko', 'holdMin', 'amount', 'spreadPct', 'status'];
+  const trade = Object.fromEntries(keep.map((k) => [k, t[k]]));
+  const st = await dispatch('watch.yml', { trade: JSON.stringify(trade), label: `${t.symbol} ${t.side} #${t.id.slice(-6)}` }).catch(() => 0);
+  status(st === 204 ? `📲 Telegram-Wächter für ${t.symbol} gestartet (erste Nachricht in ca. 1 min)` : `Telegram-Wächter konnte nicht starten (${st})`, st === 204 ? 'ok' : 'warn');
+}
+async function stopWatcher(t) {
+  if (!S.ghToken || !S.repo) return;
+  try {
+    const js = await (await fetch(`https://api.github.com/repos/${S.repo}/actions/workflows/watch.yml/runs?per_page=30`, { headers: ghAuth() })).json();
+    const tag = '#' + t.id.slice(-6);
+    for (const r of js.workflow_runs || []) if (r.status !== 'completed' && (r.display_title || '').includes(tag))
+      await fetch(`https://api.github.com/repos/${S.repo}/actions/runs/${r.id}/cancel`, { method: 'POST', headers: ghAuth() });
+  } catch {}
+}
+async function telegramTest() {
+  const out = $('#tgOut');
+  if (!S.ghToken || !S.repo) { out.textContent = 'Erst GitHub-Schlüssel eintragen und speichern.'; return; }
+  out.textContent = 'Sende …';
+  const st = await dispatch('radar.yml', { mode: 'notify-test', symbols: '' }).catch(() => 0);
+  out.innerHTML = st === 204 ? '<span class="g">Gestartet – in ca. 1 Minute sollte eine Nachricht in Telegram ankommen.</span>' : `<span class="r">Fehler ${st}</span>`;
+}
+
 // ---------- Scanner manuell starten (GitHub API) ----------
 async function dispatchScan(out) {
   if (!S.repo) { out.innerHTML = '<span class="r">Repository fehlt (⚙︎ → GitHub).</span>'; return; }
@@ -479,10 +509,13 @@ $('#sSave').onclick = () => {
   initTrades({ S, feed, status, saveSettings, getRes: (s) => panels.get(s)?.res,
     ensureLoaded: (s) => { if (!feed.get(s)) feed.load(s).catch((e) => status(`${s}: ${e.message}`, 'bad')); },
     closeSheet: () => $('#sheet').classList.add('hidden'),
+    onTradeStarted: (t) => startWatcher(t),
+    onTradeStopped: (t) => stopWatcher(t),
     onChange: () => { if ($('#view-trades').classList.contains('active')) renderTrades($('#tradesBox'), openFromTrades); panels.forEach((p, s) => { if (p.res) { p.res.userTrade = activeFor(s); p.chart.draw(); header(s); } }); },
     onTick: () => { if ($('#view-trades').classList.contains('active') && Date.now() - (window._trR || 0) > 5000) { window._trR = Date.now(); renderTrades($('#tradesBox'), openFromTrades); } } });
   for (const s of liveSymbols()) if (!gridSyms.includes(s)) feed.load(s).catch(() => {});
   try { navigator.serviceWorker?.register('sw.js'); } catch {}
+  $('#tgTest')?.addEventListener('click', telegramTest);
   for (const s of gridSyms.slice(0, MAX)) createPanel(s);
   layout();
   setInterval(() => panels.forEach((p, s) => p.dirty && compute(s)), 2000);
