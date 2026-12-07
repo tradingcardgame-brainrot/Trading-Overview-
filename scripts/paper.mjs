@@ -70,7 +70,8 @@ export async function settle(state, S, log = console.log, now = Date.now()) {
   }
   state.open = still;
   state.equity = state.start_capital + state.closed.reduce((s, t) => s + t.pnl, 0);
-  state.curve.push({ t: now, equity: Math.round(state.equity * 100) / 100 });
+  const lastPt = state.curve[state.curve.length - 1], eq = Math.round(state.equity * 100) / 100;
+  if (!lastPt || lastPt.equity !== eq || now - lastPt.t > 3600e3) state.curve.push({ t: now, equity: eq }); // nur bei Änderung bzw. stündlich
   if (state.curve.length > 2000) state.curve = state.curve.slice(-2000);
   state.updated = now;
 }

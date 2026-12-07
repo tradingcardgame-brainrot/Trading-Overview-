@@ -9,19 +9,11 @@ import { newState, settle, openTrades, rulesText } from './paper.mjs';
 import { chart, pool, stats } from './yahoo.mjs';
 import * as tg from './notify.mjs';
 import { ensureFundamentals } from './sec.mjs';
+import { tradeEventsText } from './events.mjs';
 
 const REPO = process.env.GITHUB_REPOSITORY || '';
 const SITE = REPO ? `https://${REPO.split('/')[0]}.github.io/${REPO.split('/')[1]}/` : '';
-export function tradeEvents(before, after, cur) {
-  const msgs = [];
-  const openedIds = new Set(before.open.map((t) => t.id));
-  for (const t of after.open) if (!openedIds.has(t.id))
-    msgs.push(`💼 <b>Spielgeld: ${tg.esc(t.symbol)} ${t.side === 'long' ? 'LONG' : 'SHORT'} ${t.leverage}x eröffnet</b>\nEinstieg ${tg.f(t.entry)} · Stop ${tg.f(t.stop)} · Ziel ${tg.f(t.target)} · Einsatz ${tg.f(t.amount, 0)} ${cur}`);
-  const closedBefore = new Set(before.closed.map((t) => t.id));
-  for (const t of after.closed) if (!closedBefore.has(t.id))
-    msgs.push(`${t.pnl >= 0 ? '✅' : '❌'} <b>Spielgeld: ${tg.esc(t.symbol)} geschlossen (${tg.esc(t.exit_reason)})</b>\nErgebnis ${t.pnl >= 0 ? '+' : ''}${tg.f(t.pnl, 0)} ${cur} (${t.r >= 0 ? '+' : ''}${t.r.toFixed(2)} R) · Kontostand ${tg.f(after.equity, 0)} ${cur}`);
-  return msgs;
-}
+export const tradeEvents = (b, a, cur) => tradeEventsText(b, a, cur);
 
 const mode = process.argv[2] || 'scan';
 const D = 'site/data';
@@ -94,13 +86,17 @@ let state = readJson(`${D}/paper.json`, null) || newState(S);
 state.rules = rulesText(S); state.currency = S.currency || state.currency;
 
 const before = JSON.parse(JSON.stringify({ open: state.open, closed: state.closed }));
-if (mode === 'scan' || mode === 'settle') await settle(state, S);
+// Läuft der Dauer-Test-Bot, gehört ihm das Spielgeld-Depot -> hier nicht doppelt handeln/schreiben
+const bot = readJson(`${D}/bot.json`, {});
+const botActive = S.daily_bot !== false && ['läuft', 'wartet', 'Übergabe', 'startet'].includes(bot.status) && Date.now() - (bot.updated || 0) < 25 * 60e3;
+const touchPaper = S.daily_bot === false ? true : mode === 'settle' && !botActive;
+if (touchPaper && (mode === 'scan' || mode === 'settle')) await settle(state, S);
 let top = readJson(`${D}/scan_latest.json`, { top: [] }).top;
 if (mode === 'scan') {
   const res = scan(universe, S);
   const out = await res;
   top = out.top;
-  openTrades(state, top, S);
+  if (touchPaper) openTrades(state, top, S);
   const slim = { ...out, top: top.map(({ _bars, _daily, ...x }) => x) };
   writeJson(`${D}/scan_latest.json`, slim);
   if (S.telegram_scan !== false) await tg.send(tg.scanMessage(slim, SITE));
@@ -109,8 +105,10 @@ if (mode === 'scan') {
   writeJson(`${D}/scan_history.json`, hist.slice(-200));
   for (const x of top) writeJson(`${D}/bars/${x.symbol}.json`, { created: Date.now(), bars: round(x._bars), daily: x._daily ? round(x._daily) : null });
 }
-writeJson(`${D}/paper.json`, state);
-for (const m of tradeEvents(before, state, state.currency)) await tg.send(m);
+if (touchPaper) {
+  writeJson(`${D}/paper.json`, state);
+  for (const m of tradeEvents(before, state, state.currency)) await tg.send(m);
+}
 const extra = (process.env.SNAPSHOT_SYMBOLS || '').split(/[\s,;]+/).map((x) => x.trim().toUpperCase()).filter(Boolean);
 await snapshots([...(S.snapshot_symbols || []), ...extra, ...(mode === 'scan' ? [] : top.map((x) => x.symbol))]);
 if (extra.length) await ensureFundamentals(extra, console.log).catch((e) => console.log('Fundamentaldaten: ' + e.message));

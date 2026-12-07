@@ -130,3 +130,4 @@ config/settings.json   Spread, Hebel, Depot-Regeln, Scanner-Filter, Aktienlisten
 - **Fundamentaldaten**: automatisch aus den SEC-Jahresabschlüssen (Umsatzwachstum, Margen, FCF, Verschuldung, Current Ratio, Lagerumschlag, Cash Conversion Cycle). Eigene Dateien in `site/data/fundamentals/` (ohne `"source": "SEC"`) haben Vorrang.
 - **Wochenbericht** freitags 22:40 Uhr per Telegram.
 - Universum nur noch S&P 500 + Nasdaq-100.
+- **Dauer-Test-Bot** (`.github/workflows/daybot.yml`, `scripts/daybot.mjs`): handelt jeden US-Börsentag 15:30–22:00 Uhr automatisch mit dem Spielgeld-Depot. Zwei Läufe pro Tag (GitHub erlaubt max. 6 h), der zweite übernimmt den gespeicherten Stand. Wochenende/Feiertage: beendet sich selbst. Status + Start/Stopp im Depot-Reiter. Abschalten dauerhaft: `"daily_bot": false` in `config/settings.json` und den Workflow in GitHub deaktivieren.

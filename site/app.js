@@ -463,9 +463,9 @@ async function loadSession() {
 async function loadPaper() {
   const box = $('#paperBox');
   try {
-    const r = await fetch(`data/paper.json?t=${Date.now()}`);
-    if (!r.ok) throw new Error('noch keine Trades');
-    const P = await r.json();
+    let P = await repoFile('site/data/paper.json').catch(() => null); // frisch aus dem Repo (Bot schreibt alle ~10 min)
+    if (!P) { const r = await fetch(`data/paper.json?t=${Date.now()}`); if (!r.ok) throw new Error('noch keine Trades'); P = await r.json(); }
+    const bot = await repoFile('site/data/bot.json').catch(() => null);
     const eq = P.equity, start = P.start_capital, pl = eq - start;
     const closed = P.closed || [], wins = closed.filter((t) => t.pnl > 0).length;
     const avgR = closed.length ? closed.reduce((s, t) => s + t.r, 0) / closed.length : 0;
@@ -478,7 +478,7 @@ async function loadPaper() {
       <td>${new Date(t.opened).toLocaleDateString('de-DE')}</td><td>${esc(t.exit_reason)}</td>
       <td class="${c(t.r)}">${t.r >= 0 ? '+' : ''}${t.r.toFixed(2)} R</td><td class="${c(t.pnl)}">${t.pnl >= 0 ? '+' : ''}${fmt(t.pnl, 0)} ${cur}</td></tr>`).join('');
     const spreadEdit = ghLink('edit/main/config/settings.json');
-    box.innerHTML = `<div class="card"><h2>Spielgeld-Depot <span class="muted small">(${esc(cur)} – ausgedachte Währung)</span></h2>
+    box.innerHTML = `${botCard(bot, P)}<div class="card"><h2>Spielgeld-Depot <span class="muted small">(${esc(cur)} – ausgedachte Währung)</span></h2>
       <div class="stats">
         <div class="stat"><div class="k">Kontostand</div><div class="v ${c(pl)}">${fmt(eq, 0)} ${cur}</div><div class="k">Start ${fmt(start, 0)}</div></div>
         <div class="stat"><div class="k">Gewinn/Verlust</div><div class="v ${c(pl)}">${pl >= 0 ? '+' : ''}${fmt(pl, 0)} (${((pl / start) * 100).toFixed(1)} %)</div></div>
@@ -493,9 +493,44 @@ async function loadPaper() {
       <div class="card"><h2>Offene Positionen</h2><div class="tablewrap"><table><tr><th>Position</th><th>Eröffnet</th><th>Einstieg</th><th>Stop</th><th>Ziel</th><th>Einsatz</th></tr>${openRows || '<tr><td colspan=6 class="muted">keine</td></tr>'}</table></div></div>
       <div class="card"><h2>Abgeschlossene Trades</h2><div class="tablewrap"><table><tr><th>Position</th><th>Datum</th><th>Ausstieg</th><th>R</th><th>Ergebnis</th></tr>${closedRows || '<tr><td colspan=5 class="muted">noch keine</td></tr>'}</table></div></div>`;
     drawCurve($('#eqCurve'), P.curve || [], start);
+    bindBot(box);
   } catch (e) {
     box.innerHTML = `<div class="card"><h2>Spielgeld-Depot</h2><p>${esc(e.message)}. Das Depot wird automatisch vom Scanner (GitHub Actions) geführt.</p></div>`;
   }
+}
+// ---------- Dauer-Test-Bot (daybot.yml) ----------
+function botCard(bot, P) {
+  const nyDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date());
+  const fresh = bot && Date.now() - bot.updated < 25 * 60e3;
+  const st = !bot ? 'noch nie gelaufen' : bot.day !== nyDay ? 'wartet auf den nächsten Handelstag' : fresh && bot.status === 'läuft' ? 'läuft' : fresh && bot.status === 'wartet' ? 'wartet auf Börsenöffnung' : bot.status === 'Übergabe' ? 'Übergabe an zweiten Lauf' : bot.status === 'beendet' ? 'Handelstag beendet' : 'gestoppt';
+  const live = st === 'läuft' || st === 'wartet auf Börsenöffnung' || st === 'Übergabe an zweiten Lauf';
+  const dayTrades = (P.closed || []).filter((t) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(t.opened)) === nyDay);
+  const pl = dayTrades.reduce((a, t) => a + t.pnl, 0), c = pl > 0 ? 'g' : pl < 0 ? 'r' : 'y';
+  return `<div class="card"><h2>🤖 Dauer-Test-Bot <span class="badge ${live ? 'live' : 'delayed'}">${esc(st)}</span></h2>
+    <p class="muted small">Handelt jeden US-Börsentag automatisch von 15:30 bis 22:00 Uhr mit dem Spielgeld-Depot unten (Start und Übergabe laufen von selbst über GitHub). Telegram meldet jeden Trade und die Tagesbilanz.</p>
+    ${bot ? `<div class="kv">Heute: <b>${dayTrades.length}</b> abgeschlossene Trades · <b class="${c}">${pl >= 0 ? '+' : ''}${fmt(pl, 0)} ${esc(P.currency || 'RT')}</b> · offen ${(P.open || []).length}${bot.regime ? ` · ${esc(bot.regime.label)}` : ''} · Stand ${new Date(bot.updated).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</div>
+      ${bot.candidates?.length ? `<div class="muted small">Kandidaten: ${bot.candidates.map((x) => esc(x.symbol)).join(', ')}</div>` : ''}
+      <details><summary class="small">Protokoll</summary><pre class="small" style="white-space:pre-wrap">${esc((bot.log || []).slice(-30).join('\n'))}</pre></details>` : ''}
+    <div class="row-btns">${live ? '<button id="botStop">Bot heute stoppen</button>' : '<button id="botStart">Bot jetzt starten</button>'}<button id="botReload">Aktualisieren</button></div>
+    <div id="botOut" class="small" style="margin-top:6px"></div></div>`;
+}
+function bindBot(box) {
+  const out = box.querySelector('#botOut'); if (!out) return;
+  box.querySelector('#botReload')?.addEventListener('click', loadPaper);
+  box.querySelector('#botStart')?.addEventListener('click', async () => {
+    if (!S.ghToken || !S.repo) { out.innerHTML = '<span class="y">Erst den GitHub-Schlüssel in ⚙︎ eintragen.</span>'; return; }
+    const st = await dispatch('daybot.yml', {}).catch(() => 0);
+    out.innerHTML = st === 204 ? '<span class="g">Gestartet ✓ – außerhalb 15:30–22:00 Uhr wartet bzw. beendet er sich von selbst.</span>' : `<span class="r">Fehler ${st}</span>`;
+  });
+  box.querySelector('#botStop')?.addEventListener('click', async () => {
+    if (!S.ghToken || !S.repo) { out.innerHTML = '<span class="y">Erst den GitHub-Schlüssel in ⚙︎ eintragen.</span>'; return; }
+    try {
+      const js = await (await fetch(`https://api.github.com/repos/${S.repo}/actions/workflows/daybot.yml/runs?per_page=5`, { headers: ghHeaders() })).json();
+      let n = 0;
+      for (const r of js.workflow_runs || []) if (r.status !== 'completed') { await fetch(`https://api.github.com/repos/${S.repo}/actions/runs/${r.id}/cancel`, { method: 'POST', headers: ghHeaders() }); n++; }
+      out.innerHTML = n ? '<span class="y">Gestoppt. Offene Spielgeld-Trades werden beim nächsten Lauf/der Abrechnung um 22:20 Uhr geschlossen. Morgen startet er automatisch wieder.</span>' : 'Kein laufender Bot gefunden.';
+    } catch (e) { out.textContent = e.message; }
+  });
 }
 function drawCurve(cv, pts, start) {
   const dpr = devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;

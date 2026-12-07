@@ -8,9 +8,7 @@ import { refreshUniverse } from './universe.mjs';
 import { scan, cfgFrom, getRegime } from './scan.mjs';
 import { settle, openTrades, rulesText, settleAt } from './paper.mjs';
 import { chart } from './yahoo.mjs';
-import { build } from '../site/core/scoring.js';
-import { calibrate } from '../site/core/calibration.js';
-import { analyze } from '../site/core/analyze.js';
+import { makeEvaluator } from './candidates.mjs';
 import * as tg from './notify.mjs';
 
 function events(before, after, cur) {
@@ -48,23 +46,8 @@ function save(commit) {
 }
 
 let regime = null;
-const calCache = new Map(); // Backtest je Aktie 1 h zwischenspeichern
-async function evaluateCandidate(c) {
-  const { bars } = await chart(c.symbol, '5m', '60d');
-  let entry = calCache.get(c.symbol);
-  if (!entry || Date.now() - entry.t > 3600e3) {
-    const d = await chart(c.symbol, '1d', '1y').catch(() => null);
-    const cfg = cfgFrom(S, 0, { regime });
-    const b = build(bars, d?.bars, cfg);
-    entry = { t: Date.now(), cal: calibrate(b, cfg), daily: d?.bars };
-    calCache.set(c.symbol, entry);
-  }
-  if ((Date.now() - bars.t[bars.t.length - 1]) / 60000 > 30) return null; // Markt zu
-  const r = analyze(bars, entry.daily, cfgFrom(S, 0, { regime }), entry.cal);
-  const ci = r.calibration;
-  return { symbol: c.symbol, price: r.price, direction: r.direction, score: r.score, plan: r.plan, bestLev: r.bestLev?.leverage || null, atr: r.atr,
-    calibration: { hitRate: ci.hitRate, avgR: ci.avgR, n: ci.n ?? 0, status: ci.status } };
-}
+const evaluator = makeEvaluator(S);
+const evaluateCandidate = (c) => evaluator(c, regime);
 
 const universe = await refreshUniverse(`${D}/universe.json`, S);
 log(`Session gestartet: ${hours} h, ${capital} ${state.currency}, ${universe.length} Aktien im Universum`);

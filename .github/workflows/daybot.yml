@@ -1,0 +1,39 @@
+name: Test-Bot (Börsentag)
+
+# Handelt an jedem US-Handelstag von Börsenöffnung bis -schluss mit Spielgeld (site/data/paper.json).
+# GitHub erlaubt max. 6 h je Lauf -> zwei Läufe pro Tag; der zweite wartet, bis der erste fertig ist, und übernimmt.
+on:
+  schedule:
+    - cron: '20 13 * * 1-5'   # Lauf 1: 14:20 Berlin (Winter) – wartet auf 15:30 Öffnung; im Sommer Öffnung 15:30 = 13:30 UTC
+    - cron: '40 18 * * 1-5'   # Lauf 2: übernimmt bis Börsenschluss
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daybot
+  cancel-in-progress: false
+
+jobs:
+  bot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Git vorbereiten
+        run: |
+          git config user.name "trade-radar-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch -q origin main && git reset -q --hard origin/main   # neuesten Depot-Stand holen (Lauf 2 übernimmt von Lauf 1)
+      - name: Test-Bot laufen lassen
+        run: node scripts/daybot.mjs
+        env:
+          FINNHUB_KEY: ${{ secrets.FINNHUB_KEY }}
+          ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}

@@ -27,6 +27,10 @@ on:
       - 'site/data/universe.json'
       - 'site/data/session.json'
       - 'site/data/sessions.json'
+      - 'site/data/bot.json'
+      - 'site/data/earnings.json'
+      - 'site/data/status.json'
+      - 'site/data/fundamentals/**'
 
 permissions:
   contents: write

@@ -31,5 +31,6 @@
   "max_trades_day": 10,
   "day_loss_limit_pct": 3,
   "skip_earnings": true,
-  "paper_manage": true
+  "paper_manage": true,
+  "daily_bot": true
 }
