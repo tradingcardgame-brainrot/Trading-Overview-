@@ -8,6 +8,8 @@ import { PATTERN_INFO } from './core/patterns.js';
 import { scoreFundamentals } from './core/fundamentals.js';
 import { initTrades, openPlanner, renderTrades, activeFor, liveSymbols } from './trades.js';
 import { G, Y, R, scoreColor, rrColor, ageColor, edgeColor, compColor, patternColor } from './core/colors.js';
+import { earningsInfo } from './core/earnings.js';
+import { fx, loadFx, loadEarnings, earnList, earnSource, computeRegime, marketBarHtml, INDEXES, warrantHtml, warrantShort, costCardHtml, typicalAmount } from './extras.js';
 
 // ---------- Einstellungen & Zustand ----------
 const LS = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -17,7 +19,8 @@ const defaultRepo = () => {
   return h.endsWith('.github.io') && seg ? `${h.split('.')[0]}/${seg}` : '';
 };
 const S = { tdKey: '', fhKey: '', demo: false, pollMin: 3, spreadPct: 1.0, leverage: 10, maxLeverage: 20, signalMinScore: 25,
-  colorMode: 'ampel', repo: defaultRepo(), capital: 1000, riskPct: 1, ghToken: '', ...LS('tr_settings', {}) };
+  colorMode: 'ampel', repo: defaultRepo(), capital: 1000, riskPct: 1, ghToken: '',
+  feeEur: 1, maxTradesDay: 3, maxDayLossPct: 2, autoTrail: true, fxManual: '', ...LS('tr_settings', {}) };
 if (!S.repo) S.repo = defaultRepo();
 let favs = LS('tr_favs', []);
 let gridSyms = LS('tr_grid', []);
@@ -29,8 +32,11 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 const cls = (c) => (c === G ? 'g' : c === R ? 'r' : 'y');
 const pct = (x, d = 0) => (x == null || !isFinite(x) ? '–' : (x * 100).toFixed(d) + ' %');
 
+let regime = null;
 const cfg = (sym) => ({ ...DEFAULT_CFG, spreadPct: +S.spreadPct, leverage: +S.leverage, maxLeverage: +S.maxLeverage,
-  signalMinScore: +S.signalMinScore, fundScore: fundCache.get(sym)?.score || 0 });
+  signalMinScore: +S.signalMinScore, fundScore: fundCache.get(sym)?.score || 0,
+  feePct: (200 * (+S.feeEur || 0)) / typicalAmount(S),
+  regime: INDEXES.includes(sym) ? null : regime, earnings: earningsInfo(sym, earnList) });
 
 function status(msg, kind = '') { const el = $('#status'); el.textContent = msg; el.className = 'status ' + kind; }
 const feed = new DataFeed(() => S, (sym) => { const p = panels.get(sym); if (p) p.dirty = true; }, status);
@@ -73,7 +79,7 @@ function addSymbol(sym) {
 }
 function removeSymbol(sym) {
   const p = panels.get(sym); if (!p) return;
-  p.el.remove(); panels.delete(sym); if (!activeFor(sym)) feed.remove(sym);
+  p.el.remove(); panels.delete(sym); if (!activeFor(sym) && !INDEXES.includes(sym)) feed.remove(sym);
   gridSyms = gridSyms.filter((s) => s !== sym); SAVE('tr_grid', gridSyms); layout(); renderFavs();
 }
 function toggleFav(sym) {
@@ -135,7 +141,7 @@ async function requestSnapshot(sym, out) {
 
 async function loadFundamentals(sym) {
   if (fundCache.has(sym)) return;
-  try { const r = await fetch(`data/fundamentals/${encodeURIComponent(sym)}.json`); if (r.ok) fundCache.set(sym, scoreFundamentals(await r.json())); } catch {}
+  try { const r = await fetch(`data/fundamentals/${encodeURIComponent(sym)}.json`); if (r.ok) fundCache.set(sym, withMeta(await r.json())); } catch {}
 }
 
 function compute(sym) {
@@ -177,7 +183,9 @@ function header(sym) {
     const best = r.lev.find((x) => x.leverage === +S.leverage);
     h.innerHTML = `<div class="r1"><span class="sym">${esc(sym)}</span><span class="px">${fmt(r.price)}</span>
       <span class="badge ${ageC === R ? 'stale' : src[0]}">${src[1]}${ageC === R ? ' · alt' : ''}</span>${icons}</div>
-      <div class="r2"><span class="ampel"><span class="dot ${cls(r.ampel.color)}"></span>${dir} · ${esc(r.ampel.text)}</span></div>
+      <div class="r2"><span class="ampel"><span class="dot ${cls(r.ampel.color)}"></span>${dir} · ${esc(r.ampel.text)}</span>
+      ${r.earnings && r.earnings.days <= 7 ? `<span class="badge earn ${r.earnings.risk === 'hoch' ? '' : 'y'}" title="${esc(r.earnings.label)}">📅 ${r.earnings.days === 0 ? 'Zahlen heute' : r.earnings.days === 1 ? 'Zahlen morgen' : 'Zahlen in ' + r.earnings.days + ' T.'}</span>` : ''}
+      ${r.regimeAgainst ? `<span class="badge delayed" title="Signal gegen die Marktlage – Score abgeschwächt (roh ${r.rawScore.toFixed(0)})">↯ gegen Markt</span>` : ''}</div>
       <div class="r2 kv">Score <b class="${cls(scoreColor(r.score))}">${r.score > 0 ? '+' : ''}${r.score.toFixed(0)}</b>
       <span class="opt">· Treffer</span> <b class="${cls(edgeColor(ci))}">${ci.hitRate != null ? pct(ci.hitRate) : '–'}</b>
       Ø <b class="${cls(edgeColor(ci))}">${ci.avgR != null ? (ci.avgR > 0 ? '+' : '') + ci.avgR.toFixed(2) + ' R' : esc(ci.status)}</b>
@@ -228,20 +236,41 @@ function openSheet(sym) {
       <div class="stat"><div class="k">Ø Ergebnis je Trade</div><div class="v ${cls(edgeColor(ci))}">${ci.avgR != null ? (ci.avgR >= 0 ? '+' : '') + ci.avgR.toFixed(2) + ' R' : '–'}</div>
         <div class="k">nach ${S.spreadPct} % Spread bei ${S.leverage}x</div></div>
     </div>
+    ${r.earnings ? `<p class="${r.earnings.risk === 'hoch' ? 'r' : r.earnings.risk === 'morgen' ? 'y' : 'muted'}">📅 ${esc(r.earnings.label)}${r.earnings.risk !== 'gering' ? ' – Kurse springen um Zahlen-Termine oft stark; Knock-outs können über Nacht wertlos werden. Daytrade spätestens vor Börsenschluss schließen.' : ''}</p>` : `<p class="muted small">📅 Keine Quartalszahlen in den nächsten Tagen bekannt${earnList ? ` (Quelle ${esc(earnSource)})` : ' (kein Kalender geladen – Finnhub-Key nötig)'}.</p>`}
+    ${r.regime ? `<p class="small">Marktlage: <b class="${r.regime.dir > 0 ? 'g' : r.regime.dir < 0 ? 'r' : 'y'}">${esc(r.regime.label)}</b>${r.regimeAgainst ? ` – Signal läuft dagegen, Score von ${r.rawScore.toFixed(0)} auf ${r.score.toFixed(0)} abgeschwächt.` : ''}</p>` : ''}
     <h3>Aktive Muster</h3><div>${act}</div>
     <h3>Hebel / Knock-out (${side})</h3>
     <div class="tablewrap"><table><tr><th>Hebel</th><th>KO ca.</th><th>Abstand</th><th>Schein bei Ziel</th><th>bei Stop</th><th></th></tr>${levRows}</table></div>
     <p class="muted small">Näherung für Turbos/Knock-outs: Abstand zum KO ≈ 1/Hebel, Spread abgezogen. Aufgeld, Finanzierungskosten, Bezugsverhältnis nicht enthalten. Für klassische Optionsscheine gilt das nicht.</p>
+    <h3>Schein-Rechner (${side}, Kurs ${fmt(r.price)} $)</h3>${warrantHtml(r, S, r.side)}
     <h3>Warum dieser Score?</h3><table><tr><th>Teilsignal</th><th>Wert (−1…+1)</th><th>Gewicht</th></tr>${comps}</table>
     <h3>Backtest dieser Aktie</h3>
     <p class="muted small">${cal ? new Date(cal.from).toLocaleDateString('de-DE') + ' – ' + new Date(cal.to).toLocaleDateString('de-DE') + `, Kosten ${cal.costPct.toFixed(3)} % vom Basiswert je Trade` : ''}</p>
     <div class="tablewrap"><table><tr><th>Score-Bereich</th><th>Trades</th><th>Treffer</th><th>Ø Ergebnis</th></tr>${bk}
     ${base ? `<tr><td><i>Vergleich: Zufallsrichtung</i></td><td>${base.n}</td><td>${pct(base.hitRate)}</td><td>${base.avgR >= 0 ? '+' : ''}${base.avgR.toFixed(2)} R</td></tr>` : ''}</table></div>
+    ${cal?.managed && cal?.plain ? `<p class="small">Stop nachziehen (ab +1 R auf Einstieg, ab +1,5 R mitlaufend) im Backtest: <b class="${cal.managed.avgR > cal.plain.avgR + 0.02 ? 'g' : cal.managed.avgR < cal.plain.avgR - 0.02 ? 'r' : 'y'}">Ø ${cal.managed.avgR >= 0 ? '+' : ''}${cal.managed.avgR.toFixed(2)} R</b> (n=${cal.managed.n}) statt Ø ${cal.plain.avgR >= 0 ? '+' : ''}${cal.plain.avgR.toFixed(2)} R ohne (n=${cal.plain.n}).</p>` : ''}
     <div class="tablewrap"><table><tr><th>Muster</th><th>Trades</th><th>Treffer</th><th>Ø Ergebnis</th></tr>${ps}</table></div>
-    <h3>Fundamentaldaten</h3><p>${fund ? (fund.notes || []).map(esc).join('<br>') || 'vorhanden' : '<span class="muted">keine Datei data/fundamentals/' + esc(sym) + '.json</span>'}</p>
+    <h3>Fundamentaldaten</h3><p>${fund ? (fund.notes || []).map(esc).join('<br>') || 'vorhanden' : '<span class="muted">Noch keine Daten für ' + esc(sym) + '.</span>'}</p>
+    ${fund?.meta ? `<p class="muted small">Quelle: ${esc(fund.meta.source === 'SEC' ? 'SEC-Jahresabschluss' : fund.meta.source || 'eigene Datei')}${fund.meta.fiscal_year_end ? ', Geschäftsjahr bis ' + esc(fund.meta.fiscal_year_end) : ''}. Fließt mit 5 % in den Score ein.</p>` : ''}
+    ${!fund && sym.indexOf('.') < 0 ? `<div class="row-btns"><button id="fundLoad">Fundamentaldaten (SEC) laden</button></div><div id="fundOut" class="small muted"></div>` : ''}
     <p class="muted small">R = eingesetztes Risiko bis zum Stop. Trefferquote = Anteil vergangener Signale, die zuerst das Ziel erreicht haben. Entscheidend ist ein über viele Trades positives Ø R.</p>`;
   $('#sheet').classList.remove('hidden');
+  $('#fundLoad')?.addEventListener('click', () => loadFundRemote(sym, $('#fundOut')));
 }
+async function loadFundRemote(sym, out) {
+  if (!S.ghToken || !S.repo) { out.textContent = 'Dafür den GitHub-Schlüssel in ⚙︎ eintragen.'; return; }
+  out.textContent = 'Starte Abruf über GitHub …';
+  const st = await dispatch('radar.yml', { mode: 'site', symbols: sym }).catch(() => 0);
+  if (st !== 204) { out.textContent = `Fehler ${st}`; return; }
+  out.textContent = 'Läuft – die Daten sind in ca. 3–5 min da (Seite dann neu laden).';
+  const t0 = Date.now();
+  const tick = async () => {
+    try { const r = await fetch(`https://raw.githubusercontent.com/${S.repo}/main/site/data/fundamentals/${encodeURIComponent(sym)}.json?t=${Date.now()}`); if (r.ok) { fundCache.set(sym, withMeta(await r.json())); compute(sym); out.textContent = 'Geladen ✓'; return; } } catch {}
+    if (Date.now() - t0 < 10 * 60e3) setTimeout(tick, 45e3); else out.textContent = 'Keine Daten gefunden (evtl. kein US-Unternehmen mit SEC-Abschluss).';
+  };
+  setTimeout(tick, 90e3);
+}
+const withMeta = (raw) => ({ ...scoreFundamentals(raw), meta: { source: raw.source, fiscal_year_end: raw.fiscal_year_end } });
 $('#sheetClose').onclick = () => $('#sheet').classList.add('hidden');
 $('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') $('#sheet').classList.add('hidden'); });
 
@@ -255,7 +284,7 @@ async function dispatch(workflow, inputs) {
 }
 async function startWatcher(t) {
   if (!S.ghToken || !S.repo) return;
-  const keep = ['id', 'symbol', 'side', 'leverage', 'entryMode', 'entry', 'entryFill', 'entryAt', 'createdAt', 'stop', 'target', 'ko', 'holdMin', 'amount', 'spreadPct', 'status'];
+  const keep = ['id', 'symbol', 'side', 'leverage', 'entryMode', 'entry', 'entryFill', 'entryAt', 'createdAt', 'stop', 'target', 'ko', 'holdMin', 'amount', 'spreadPct', 'status', 'stop0', 'atr', 'feeEur'];
   const trade = Object.fromEntries(keep.map((k) => [k, t[k]]));
   const st = await dispatch('watch.yml', { trade: JSON.stringify(trade), label: `${t.symbol} ${t.side} #${t.id.slice(-6)}` }).catch(() => 0);
   status(st === 204 ? `📲 Telegram-Wächter für ${t.symbol} gestartet (erste Nachricht in ca. 1 min)` : `Telegram-Wächter konnte nicht starten (${st})`, st === 204 ? 'ok' : 'warn');
@@ -327,16 +356,17 @@ async function loadScan() {
       <td>${fmt(x.price)}</td><td><span class="dot ${cls(a)}"></span> ${x.direction > 0 ? 'LONG' : 'SHORT'}</td>
       <td class="${cls(scoreColor(x.score))}">${x.score > 0 ? '+' : ''}${x.score.toFixed(0)}</td>
       <td class="${cls(edgeColor(x.calibration))}">${pct(x.calibration.hitRate)} · ${x.calibration.avgR != null ? (x.calibration.avgR >= 0 ? '+' : '') + x.calibration.avgR.toFixed(2) + 'R' : '–'} <span class="muted small">n=${x.calibration.n ?? 0}</span></td>
-      <td class="${cls(rrColor(x.plan.rr))}">${x.plan.rr.toFixed(2)}</td><td>${x.bestLev ? x.bestLev + 'x' : '–'}</td>
+      <td class="${cls(rrColor(x.plan.rr))}">${x.plan.rr.toFixed(2)}</td><td>${x.bestLev ? x.bestLev + 'x' : '–'}${x.regimeAgainst ? ' ↯' : ''}</td><td>${warrantShort(x.price, x.direction > 0 ? 'long' : 'short', x.bestLev, S)}</td>
       <td class="muted small">${(x.patterns || []).join(', ')}</td></tr>`;
     }).join('');
     const run = ghLink('actions/workflows/radar.yml');
-    box.innerHTML = `${js.error ? `<div class="card" style="border-color:var(--r)"><b class="r">Scanner-Problem:</b> ${esc(js.error)}</div>` : ''}${js.marketClosed ? `<div class="card" style="border-color:var(--y)"><b class="y">US-Börse war beim letzten Scan geschlossen</b> – deshalb keine Kandidaten. Starte den Scanner zwischen 15:30 und 22:00 Uhr deutscher Zeit.</div>` : ''}<div class="card"><h2>Top 10 – kurzfristige Hebel-Kandidaten</h2>
+    box.innerHTML = `${js.error ? `<div class="card" style="border-color:var(--r)"><b class="r">Scanner-Problem:</b> ${esc(js.error)}</div>` : ''}${js.marketClosed ? `<div class="card" style="border-color:var(--y)"><b class="y">US-Börse war beim letzten Scan geschlossen</b> – deshalb keine Kandidaten. Starte den Scanner zwischen 15:30 und 22:00 Uhr deutscher Zeit.</div>` : ''}${js.regime ? `<div class="card"><b>Marktlage beim Scan:</b> <span class="${js.regime.dir > 0 ? 'g' : js.regime.dir < 0 ? 'r' : 'y'}">${esc(js.regime.label)}</span> · ${js.regime.rows.map((x) => `${esc(x.sym)} ${x.chg != null ? (x.chg >= 0 ? '+' : '') + x.chg.toFixed(2) + ' %' : ''}`).join(' · ')}
+      <div class="muted small">Signale gegen die Marktlage werden abgeschwächt (↯).${js.earningsSource ? ' Aktien mit Quartalszahlen heute/morgen sind ausgefiltert.' : ' Quartalszahlen-Filter aus – dafür GitHub-Secret FINNHUB_KEY anlegen (⚙︎).'}</div></div>` : ''}<div class="card"><h2>Top 10 – kurzfristige Hebel-Kandidaten</h2>
       <p class="muted small">Scan vom ${new Date(js.created).toLocaleString('de-DE')} · ${js.funnel.universe} Aktien geprüft → ${js.funnel.stage1Pass} nach Filtern → ${js.funnel.stage2} im Detail-Backtest → Top ${js.top.length}.
       Spread im Scan: ${js.settings.spread_pct} % bei ${js.settings.leverage}x. Kursquelle: ${esc(js.source || 'Yahoo')}. ${js.errors ? js.errors + ' Abrufe fehlgeschlagen.' : ''}</p>
-      <div class="tablewrap"><table><tr><th>Aktie</th><th>Kurs</th><th>Richtung</th><th>Score</th><th>Treffer · Ø</th><th>CRV</th><th>Hebel</th><th>Muster</th></tr>${rows || '<tr><td colspan=8>Keine Aktie erfüllt gerade die Kriterien.</td></tr>'}</table></div>
+      <div class="tablewrap"><table><tr><th>Aktie</th><th>Kurs</th><th>Richtung</th><th>Score</th><th>Treffer · Ø</th><th>CRV</th><th>Hebel</th><th>Schein ≈</th><th>Muster</th></tr>${rows || '<tr><td colspan=9>Keine Aktie erfüllt gerade die Kriterien.</td></tr>'}</table></div>
       <p class="small">Zeile antippen = als Chart öffnen.</p>${scanControls()}
-      <p class="muted small">Der Scanner prüft nur US-Aktien und findet nur während der US-Handelszeit (15:30–22:00 Uhr deutscher Zeit) etwas. Automatische Scans: ca. 16:20 und 19:30 Uhr.</p>
+      <p class="muted small">„Schein ≈“ = fairer Preis eines Knock-outs beim angezeigten Hebel (BV = Bezugsverhältnis). Der Scanner prüft nur US-Aktien und findet nur während der US-Handelszeit (15:30–22:00 Uhr deutscher Zeit) etwas. Automatische Scans: ca. 16:20 und 19:30 Uhr.</p>
       <p class="muted small">Ablauf: 1) Liquidität, Kurs ≥ 5, passende Schwankung (ATR) → 2) Signal-Score, Chance/Risiko, Hebel mit KO hinter dem Stop → 3) Backtest je Aktie (60 Tage, nach Spread) → Rang nach Ø R und Score-Stärke.</p></div>`;
     box.querySelectorAll('tr.click').forEach((tr) => (tr.onclick = () => { showView('live'); addSymbol(tr.dataset.s); }));
     bindScanControls();
@@ -417,7 +447,7 @@ async function loadSession() {
       <label>Startkapital ${cur}<input id="sessCap" type="number" step="500" value="10000" inputmode="decimal"></label></div>
       <div class="row-btns"><button id="sessStart" class="primary">▶ Session starten</button></div>`}
     <div id="sessOut" class="small" style="margin-top:6px"></div>
-    <p class="muted small">Tipp: US-Aktien nur ca. 15:30–22:00 Uhr, deutsche 9:00–17:30 Uhr. Außerhalb findet die Session keine Kandidaten.</p>
+    <p class="muted small">Tipp: US-Börse ca. 15:30–22:00 Uhr deutscher Zeit. Außerhalb findet die Session keine Kandidaten.</p>
     ${live}
     ${histRows ? `<h3>Frühere Sessions</h3><div class="tablewrap"><table><tr><th>Start</th><th>Dauer</th><th>Trades</th><th>Ergebnis</th></tr>${histRows}</table></div>` : ''}</div>`;
   const out = $('#sessOut');
@@ -485,9 +515,27 @@ async function loadKeyStatus() {
     if (!st) { box.textContent = 'Schlüssel-Status: noch kein GitHub-Lauf.'; return; }
     const m = (ok, name) => `<span class="${ok ? 'g' : 'r'}">${ok ? '✓' : '✗'} ${name}</span>`;
     box.innerHTML = `GitHub-Secrets (Stand ${new Date(st.updated).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}):<br>
-      ${m(st.alpaca_key_id, 'ALPACA_KEY_ID')} · ${m(st.alpaca_secret_key, 'ALPACA_SECRET_KEY')} · ${m(st.telegram_bot_token, 'TELEGRAM_BOT_TOKEN')}
+      ${m(st.alpaca_key_id, 'ALPACA_KEY_ID')} · ${m(st.alpaca_secret_key, 'ALPACA_SECRET_KEY')} · ${m(st.telegram_bot_token, 'TELEGRAM_BOT_TOKEN')} · ${m(st.finnhub_key, 'FINNHUB_KEY (optional, Quartalszahlen-Filter)')}
       ${!st.alpaca_key_id || !st.alpaca_secret_key ? '<br><span class="y">Namen müssen exakt so heißen und unter „Repository secrets“ im Bereich <b>Actions</b> liegen.</span>' : ''}`;
   } catch { box.textContent = ''; }
+}
+
+// ---------- Kosten-Check & Marktlage ----------
+function typicalStopPct() {
+  const xs = [...panels.values()].map((p) => p.res && Math.abs(p.res.plan.entry - p.res.plan.stop) / p.res.plan.entry * 100).filter((x) => x > 0);
+  return xs.length ? Math.round((xs.reduce((a, b) => a + b, 0) / xs.length) * 100) / 100 : 0.6;
+}
+function renderCostCard() { const el = $('#costCard'); if (el) el.innerHTML = costCardHtml(S, typicalStopPct()); }
+['#sSpread', '#sLev', '#sCap', '#sRisk', '#sFee'].forEach((id) => $(id)?.addEventListener('input', () => {
+  const tmp = { ...S, spreadPct: +$('#sSpread').value || 0, leverage: +$('#sLev').value, capital: +$('#sCap').value || 0, riskPct: +$('#sRisk').value || 0, feeEur: +$('#sFee').value || 0 };
+  const el = $('#costCard'); if (el) el.innerHTML = costCardHtml(tmp, typicalStopPct());
+}));
+function renderMarket() { const el = $('#marketBar'); if (el) el.innerHTML = marketBarHtml(regime, fx); }
+function updateRegime() {
+  const rg = computeRegime(feed);
+  const changed = (rg?.dir ?? 0) !== (regime?.dir ?? 0) || Math.abs((rg?.v ?? 0) - (regime?.v ?? 0)) > 0.1;
+  regime = rg; renderMarket();
+  if (changed) panels.forEach((p, s) => { if (!INDEXES.includes(s)) p.dirty = true; });
 }
 
 // ---------- Einstellungen ----------
@@ -496,6 +544,8 @@ function fillSettings() {
   $('#sSpread').value = S.spreadPct; $('#sLev').value = S.leverage; $('#sMaxLev').value = S.maxLeverage; $('#sMin').value = S.signalMinScore;
   $('#sColor').value = S.colorMode; $('#sRepo').value = S.repo;
   $('#sCap').value = S.capital; $('#sRisk').value = S.riskPct; $('#sGh').value = S.ghToken;
+  $('#sFee').value = S.feeEur; $('#sMaxTrades').value = S.maxTradesDay; $('#sMaxLoss').value = S.maxDayLossPct; $('#sTrail').checked = S.autoTrail !== false; $('#sFx').value = S.fxManual || '';
+  renderCostCard();
   loadKeyStatus();
 }
 $('#sSave').onclick = () => {
@@ -503,7 +553,10 @@ $('#sSave').onclick = () => {
   Object.assign(S, { tdKey: $('#sTd').value.trim(), fhKey: $('#sFh').value.trim(), demo: $('#sDemo').checked, pollMin: +$('#sPoll').value || 3,
     spreadPct: +$('#sSpread').value || 0, leverage: +$('#sLev').value, maxLeverage: +$('#sMaxLev').value, signalMinScore: +$('#sMin').value || 25,
     colorMode: $('#sColor').value, repo: $('#sRepo').value.trim(),
-    capital: +$('#sCap').value || 1000, riskPct: +$('#sRisk').value || 1, ghToken: $('#sGh').value.trim() });
+    capital: +$('#sCap').value || 1000, riskPct: +$('#sRisk').value || 1, ghToken: $('#sGh').value.trim(),
+    feeEur: Math.max(0, +$('#sFee').value || 0), maxTradesDay: Math.max(0, Math.round(+$('#sMaxTrades').value || 0)), maxDayLossPct: Math.max(0, +$('#sMaxLoss').value || 0),
+    autoTrail: $('#sTrail').checked, fxManual: +$('#sFx').value > 0 ? +$('#sFx').value : '' });
+  loadFx(S).then(renderMarket);
   saveSettings(); $('#qSpread').value = S.spreadPct; $('#qLev').value = S.leverage; $('#qColors').textContent = S.colorMode === 'ampel' ? 'Ampel' : 'Klassisch';
   if (reload) { location.reload(); return; }
   recalibrateAll(); showView('live');
@@ -519,7 +572,13 @@ $('#sSave').onclick = () => {
   if (!S.tdKey && !S.demo) status('Keine API-Keys: Einstellungen öffnen oder Demo-Modus aktivieren', 'warn');
   else status(S.demo ? 'Demo-Modus – simulierte Kurse' : S.fhKey ? 'Verbinde mit Finnhub …' : `Twelve Data – Aktualisierung alle ${S.pollMin} min (kein Finnhub-Key)`);
   feed.connect();
-  initTrades({ S, feed, status, saveSettings, getRes: (s) => panels.get(s)?.res,
+  loadFx(S).then(renderMarket);
+  loadEarnings(S).then(() => panels.forEach((p) => (p.dirty = true)));
+  if (S.demo || S.tdKey) { // Marktlage: SPY + QQQ im Hintergrund laden (2 Abrufe, danach live per WebSocket)
+    Promise.allSettled(INDEXES.map((s) => feed.get(s) ? null : feed.load(s))).then(updateRegime);
+    setInterval(updateRegime, 60e3);
+  }
+  initTrades({ S, feed, status, saveSettings, getRes: (s) => panels.get(s)?.res, getFx: () => fx,
     ensureLoaded: (s) => { if (!feed.get(s)) feed.load(s).catch((e) => status(`${s}: ${e.message}`, 'bad')); },
     closeSheet: () => $('#sheet').classList.add('hidden'),
     onTradeStarted: (t) => startWatcher(t),

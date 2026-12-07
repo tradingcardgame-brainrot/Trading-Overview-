@@ -27,6 +27,7 @@ jobs:
         run: node scripts/watch.mjs
         env:
           TRADE: ${{ inputs.trade }}
+          FINNHUB_KEY: ${{ secrets.FINNHUB_KEY }}
           ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}
           ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}

@@ -1,20 +1,16 @@
 {
   "currency": "RT",
   "start_capital": 10000,
-
   "spread_pct": 1.0,
   "leverage": 10,
   "max_leverage": 20,
-
   "risk_per_trade_pct": 1.0,
   "max_position_pct": 25,
   "max_open_positions": 10,
-
   "paper_min_score": 40,
   "paper_min_avg_r": 0.05,
   "paper_min_trades": 30,
   "paper_min_rr": 1.2,
-
   "min_price": 5,
   "min_dollar_volume": 20000000,
   "min_atr_pct": 0.08,
@@ -22,11 +18,18 @@
   "stage2_size": 40,
   "top_n": 10,
   "concurrency": 6,
-
   "session_max_hold_min": 120,
   "session_scan_every_min": 60,
-
-  "universe_sources": ["sp500", "nasdaq100", "dax", "mdax"],
+  "universe_sources": [
+    "sp500",
+    "nasdaq100"
+  ],
   "extra_symbols": [],
-  "snapshot_symbols": []
+  "snapshot_symbols": [],
+  "fee_eur": 1,
+  "typical_amount_eur": 500,
+  "max_trades_day": 10,
+  "day_loss_limit_pct": 3,
+  "skip_earnings": true,
+  "paper_manage": true
 }

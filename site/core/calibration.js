@@ -3,6 +3,7 @@
 // beide in derselben Kerze = Verlust (konservativ). Spätestens nach horizonBars bzw. zum
 // Handelsschluss raus. Nur ein Trade gleichzeitig. Kosten (Spread) werden abgezogen.
 import { PATTERN_NAMES } from './patterns.js';
+import { manageStop } from './manage.js';
 
 export const BUCKETS = [[10, 25], [25, 40], [40, 55], [55, 101]];
 
@@ -16,18 +17,19 @@ export function wilson(k, n, z = 1.96) {
 /** Kosten in % des Basiswerts: Spread des Scheins (% vom Scheinpreis) / Hebel + Gebühren. */
 export function underlyingCostPct(cfg) {
   const lev = cfg.leverage || 10;
-  return (cfg.spreadPct ?? 1) / lev + (cfg.extraCostPct || 0);
+  return ((cfg.spreadPct ?? 1) + (cfg.feePct || 0)) / lev + (cfg.extraCostPct || 0);
 }
 
 export function makeSim(built, cfg = {}) {
   const { ind, plans } = built;
-  const H = cfg.horizonBars || 24, cost = underlyingCostPct(cfg) / 100;
+  const H = cfg.horizonBars || 24, cost = underlyingCostPct(cfg) / 100, man = !!cfg.manage;
   return function trade(t, d) {
     const n = ind.n;
     if (t + 1 >= n || ind.sess[t + 1] !== ind.sess[t]) return null;
     const e = ind.o[t + 1];
-    const stop = d > 0 ? plans.ls[t] : plans.ss[t], tgt = d > 0 ? plans.lt[t] : plans.st[t];
-    const risk = (e - stop) * d;
+    const stop0 = d > 0 ? plans.ls[t] : plans.ss[t], tgt = d > 0 ? plans.lt[t] : plans.st[t];
+    let stop = stop0, best = e;
+    const risk = (e - stop0) * d;
     if (!(risk > 0) || (tgt - e) * d <= 0) return null;
     const costR = (cost * e) / risk;
     let last = t + 1;
@@ -36,8 +38,12 @@ export function makeSim(built, cfg = {}) {
       last = u;
       const hitStop = d > 0 ? ind.l[u] <= stop : ind.h[u] >= stop;
       const hitTgt = d > 0 ? ind.h[u] >= tgt : ind.l[u] <= tgt;
-      if (hitStop) return { win: false, r: -1 - costR, exit: u };
+      if (hitStop) { const r = ((stop - e) * d) / risk - costR; return { win: r > 0, r, exit: u }; }
       if (hitTgt) return { win: true, r: ((tgt - e) * d) / risk - costR, exit: u };
+      if (man) { // Stop erst für die NÄCHSTE Kerze nachziehen (kein Blick in die Zukunft)
+        best = d > 0 ? Math.max(best, ind.h[u]) : Math.min(best, ind.l[u]);
+        stop = manageStop({ side: d > 0 ? 'long' : 'short', entry: e, stop0, stop, best }, ind.atr[u]).stop;
+      }
     }
     return { win: false, r: ((ind.c[last] - e) * d) / risk - costR, exit: last };
   };
@@ -71,12 +77,14 @@ export function calibrate(built, cfg = {}) {
   let seed = 7;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
   const base = walk(n, warm, sim, () => (rnd() < 0.5 ? -1 : 1));
+  const msim = makeSim(built, { ...cfg, manage: true });
+  const managed = stats(walk(n, warm, msim, (t) => (Math.abs(sc[t]) >= minS ? Math.sign(sc[t]) : 0)));
   const patterns = {};
   for (const p of PATTERN_NAMES) patterns[p] = stats(walk(n, warm, sim, (t) => built.pats[p][t]));
   return {
     created: Date.now(), bars: n, from: built.ind.t[0], to: built.ind.t[n - 1], buckets,
     long: stats(trades.filter((x) => x.d > 0)), short: stats(trades.filter((x) => x.d < 0)),
-    baseline: stats(base), patterns, costPct: underlyingCostPct(cfg),
+    baseline: stats(base), patterns, plain: stats(trades), managed, costPct: underlyingCostPct(cfg),
   };
 }
 

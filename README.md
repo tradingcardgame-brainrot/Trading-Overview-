@@ -118,3 +118,15 @@ scripts/         Scanner, Depot, Yahoo-Abruf (Node, läuft in GitHub Actions)
 config/settings.json   Spread, Hebel, Depot-Regeln, Scanner-Filter, Aktienlisten
 .github/workflows/radar.yml   Zeitplan + Veröffentlichung
 ```
+
+## Neu (Dezember 2026)
+
+- **Quartalszahlen-Warnung**: 📅-Hinweis im Chart, rote Ampel am Zahlen-Tag; der Scanner filtert Aktien mit Zahlen heute/morgen aus. Quelle: Finnhub-Kalender (App: dein Finnhub-Key; Scanner: optionales GitHub-Secret `FINNHUB_KEY` mit demselben Key).
+- **Marktlage-Filter**: SPY + QQQ (VWAP, EMA21/50, Vortagesschluss). Signale gegen eine klare Marktlage werden abgeschwächt (↯), Anzeige oben im Live-Reiter.
+- **Live-Anpassung**: ab +1 R Stop auf Einstieg, ab +1,5 R mitlaufend (1 ATR); Warnung, wenn das Signal kippt – in der App und per Telegram-Wächter. Der Backtest zeigt je Aktie, ob das Nachziehen dort historisch geholfen hat.
+- **Tageslimit**: max. Trades pro Tag und Tagesverlust-Limit (⚙︎), danach sperrt der Trade-Planer. Spielgeld-Depot: 10 Trades / −3 %.
+- **Kosten**: Gebühr pro Order (Trade Republic 1 €) fließt in Einsatz, Ergebnis und Backtest ein; Kosten-Check-Tabelle in ⚙︎, Kosten in R im Trade-Planer.
+- **Schein-Rechner**: fairer Preis, KO/Basis und „Kauf bis“-Preis eines Knock-outs je Hebel (Detail-Ansicht, Trade-Planer, Scanner-Spalte „Schein ≈“), EUR/USD vom EZB-Referenzkurs.
+- **Fundamentaldaten**: automatisch aus den SEC-Jahresabschlüssen (Umsatzwachstum, Margen, FCF, Verschuldung, Current Ratio, Lagerumschlag, Cash Conversion Cycle). Eigene Dateien in `site/data/fundamentals/` (ohne `"source": "SEC"`) haben Vorrang.
+- **Wochenbericht** freitags 22:40 Uhr per Telegram.
+- Universum nur noch S&P 500 + Nasdaq-100.

@@ -24,6 +24,15 @@ const RULES = [
   ['cash_conversion_cycle', (x) => (x < 60 ? 1 : x > 120 ? -1 : 0), 'Cash Conversion Cycle < 60 Tage'],
 ];
 
+const PCT = new Set(['revenue_growth', 'fcf_margin', 'gross_margin']);
+function show(name, x) {
+  if (PCT.has(name)) return (p(x) * 100).toLocaleString('de-DE', { maximumFractionDigits: 1 }) + ' %';
+  if (name === 'cash_conversion_cycle') return Math.round(x) + ' Tage';
+  const a = Math.abs(x);
+  if (a >= 1e9) return (x / 1e9).toLocaleString('de-DE', { maximumFractionDigits: 1 }) + ' Mrd. $';
+  if (a >= 1e6) return (x / 1e6).toLocaleString('de-DE', { maximumFractionDigits: 0 }) + ' Mio. $';
+  return x.toLocaleString('de-DE', { maximumSignificantDigits: 3 });
+}
 export function scoreFundamentals(raw) {
   const flat = {};
   for (const [k, v] of Object.entries(raw || {})) {
@@ -36,7 +45,7 @@ export function scoreFundamentals(raw) {
     if (key == null) continue;
     const s = fn(flat[key]);
     pts.push(s);
-    notes.push(`${s > 0 ? '+' : s < 0 ? '–' : '○'} ${label} (${flat[key].toLocaleString('de-DE', { maximumSignificantDigits: 4 })})`);
+    notes.push(`${s > 0 ? '+' : s < 0 ? '–' : '○'} ${label} (${show(name, flat[key])})`);
   }
   return { score: pts.length ? pts.reduce((a, b) => a + b, 0) / pts.length : 0, notes, available: pts.length > 0 };
 }

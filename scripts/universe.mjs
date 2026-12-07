@@ -29,11 +29,12 @@ export async function refreshUniverse(path, settings, maxAgeDays = 7) {
   let old = null;
   try {
     old = JSON.parse(fs.readFileSync(path, 'utf8'));
-    if (old.list?.length > 100 && old.full && Date.now() - old.created < maxAgeDays * 864e5) return old.list;
+    const want = (settings.universe_sources || []).join(',');
+    if (old.list?.length > 100 && old.full && old.sources === want && Date.now() - old.created < maxAgeDays * 864e5) return old.list;
   } catch {}
   const map = new Map();
   const add = (s, n, src) => { s = s.trim().toUpperCase(); if (s && !map.has(s)) map.set(s, { s, n: n || '', src }); };
-  const src = settings.universe_sources || ['sp500', 'nasdaq100', 'dax', 'mdax'];
+  const src = settings.universe_sources || ['sp500', 'nasdaq100'];
   const tasks = {
     sp500: async () => {
       const csv = await get('https://raw.githubusercontent.com/datasets/s-and-p-500-companies/main/data/constituents.csv');
@@ -46,11 +47,12 @@ export async function refreshUniverse(path, settings, maxAgeDays = 7) {
   let okCount = 0;
   for (const k of src) { try { await tasks[k]?.(); okCount++; console.log(`Universum ${k}: ok (${map.size})`); } catch (e) { console.log(`Universum ${k} fehlgeschlagen: ${e.message}`); } }
   // Wenn Online-Listen ausfallen, alte vollständige Liste weiterverwenden
-  if (!okCount && old?.list?.length > map.size) for (const x of old.list) if (!map.has(x.s)) map.set(x.s, x);
+  const de = src.includes('dax') || src.includes('mdax');
+  if (!okCount && old?.list?.length > map.size) for (const x of old.list) if (!map.has(x.s) && (de || !x.s.includes('.'))) map.set(x.s, x);
   for (const s of SEED_US.split(/\s+/)) add(s, '', 'Basisliste');
-  for (const s of SEED_DE.split(/\s+/)) add(s + '.DE', '', 'Basisliste');
+  if (de) for (const s of SEED_DE.split(/\s+/)) add(s + '.DE', '', 'Basisliste');
   for (const s of settings.extra_symbols || []) add(s, '', 'eigene');
   const list = [...map.values()];
-  fs.writeFileSync(path, JSON.stringify({ created: Date.now(), full: okCount === src.length, list }));
+  fs.writeFileSync(path, JSON.stringify({ created: Date.now(), full: okCount === src.length, sources: src.join(','), list }));
   return list;
 }

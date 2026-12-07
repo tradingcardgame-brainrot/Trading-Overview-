@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import { execSync } from 'node:child_process';
 import { refreshUniverse } from './universe.mjs';
-import { scan, cfgFrom } from './scan.mjs';
+import { scan, cfgFrom, getRegime } from './scan.mjs';
 import { settle, openTrades, rulesText, settleAt } from './paper.mjs';
 import { chart } from './yahoo.mjs';
 import { build } from '../site/core/scoring.js';
@@ -47,21 +47,22 @@ function save(commit) {
   } catch (e) { console.log('Speichern fehlgeschlagen: ' + e.message); }
 }
 
+let regime = null;
 const calCache = new Map(); // Backtest je Aktie 1 h zwischenspeichern
 async function evaluateCandidate(c) {
   const { bars } = await chart(c.symbol, '5m', '60d');
   let entry = calCache.get(c.symbol);
   if (!entry || Date.now() - entry.t > 3600e3) {
     const d = await chart(c.symbol, '1d', '1y').catch(() => null);
-    const cfg = cfgFrom(S);
+    const cfg = cfgFrom(S, 0, { regime });
     const b = build(bars, d?.bars, cfg);
     entry = { t: Date.now(), cal: calibrate(b, cfg), daily: d?.bars };
     calCache.set(c.symbol, entry);
   }
   if ((Date.now() - bars.t[bars.t.length - 1]) / 60000 > 30) return null; // Markt zu
-  const r = analyze(bars, entry.daily, cfgFrom(S), entry.cal);
+  const r = analyze(bars, entry.daily, cfgFrom(S, 0, { regime }), entry.cal);
   const ci = r.calibration;
-  return { symbol: c.symbol, price: r.price, direction: r.direction, score: r.score, plan: r.plan, bestLev: r.bestLev?.leverage || null,
+  return { symbol: c.symbol, price: r.price, direction: r.direction, score: r.score, plan: r.plan, bestLev: r.bestLev?.leverage || null, atr: r.atr,
     calibration: { hitRate: ci.hitRate, avgR: ci.avgR, n: ci.n ?? 0, status: ci.status } };
 }
 
@@ -81,8 +82,9 @@ while (true) {
       if (out.error) log(out.error);
       state.candidates = out.top.map((x) => ({ symbol: x.symbol, name: x.name, direction: x.direction, score: x.score }));
       lastScan = now;
-      if (!state.candidates.length) log('Keine Kandidaten – Börsen evtl. geschlossen (US ab 15:30, Xetra 9–17:30 Uhr)');
+      if (!state.candidates.length) log('Keine Kandidaten – US-Börse evtl. geschlossen (15:30–22:00 Uhr)');
     }
+    if (state.candidates.length) regime = await getRegime(() => {});
     const evals = [];
     for (const c of state.candidates) { try { const e = await evaluateCandidate(c); if (e) evals.push(e); } catch (e) { log(`${c.symbol}: ${e.message}`); } }
     const before = state.open.length;

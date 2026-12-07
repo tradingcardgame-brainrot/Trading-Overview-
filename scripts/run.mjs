@@ -8,6 +8,7 @@ import { scan } from './scan.mjs';
 import { newState, settle, openTrades, rulesText } from './paper.mjs';
 import { chart, pool, stats } from './yahoo.mjs';
 import * as tg from './notify.mjs';
+import { ensureFundamentals } from './sec.mjs';
 
 const REPO = process.env.GITHUB_REPOSITORY || '';
 const SITE = REPO ? `https://${REPO.split('/')[0]}.github.io/${REPO.split('/')[1]}/` : '';
@@ -27,7 +28,7 @@ const D = 'site/data';
 fs.mkdirSync(`${D}/bars`, { recursive: true });
 // Status der Schlüssel (nur ja/nein, nie Werte) – wird in der App unter ⚙︎ angezeigt
 const keyStatus = { alpaca_key_id: !!process.env.ALPACA_KEY_ID, alpaca_secret_key: !!process.env.ALPACA_SECRET_KEY,
-  telegram_bot_token: !!process.env.TELEGRAM_BOT_TOKEN, telegram_chat_id: !!process.env.TELEGRAM_CHAT_ID, updated: Date.now() };
+  telegram_bot_token: !!process.env.TELEGRAM_BOT_TOKEN, telegram_chat_id: !!process.env.TELEGRAM_CHAT_ID, finnhub_key: !!process.env.FINNHUB_KEY, updated: Date.now() };
 console.log('Secrets gefunden:', JSON.stringify(keyStatus));
 fs.writeFileSync(`${D}/status.json`, JSON.stringify(keyStatus));
 
@@ -39,6 +40,35 @@ if (mode === 'notify-test') {
 }
 const S = JSON.parse(fs.readFileSync('config/settings.json', 'utf8'));
 const readJson = (p, d) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return d; } };
+
+if (mode === 'report') { // Wochenbericht per Telegram (freitags nach US-Börsenschluss)
+  const msg = weeklyReport(readJson(`${D}/paper.json`, null), readJson(`${D}/sessions.json`, []), readJson(`${D}/scan_history.json`, []));
+  console.log(msg.replace(/<[^>]+>/g, ''));
+  if (tg.enabled) await tg.send(msg);
+  process.exit(0);
+}
+export function weeklyReport(P, sessions, scans, now = Date.now()) {
+  const since = now - 7 * 864e5, cur = P?.currency || 'RT';
+  const cl = (P?.closed || []).filter((t) => (t.closed || t.opened) >= since);
+  const n = cl.length, wins = cl.filter((t) => t.pnl > 0).length, sum = cl.reduce((s, t) => s + t.pnl, 0);
+  const avgR = n ? cl.reduce((s, t) => s + t.r, 0) / n : 0;
+  const sorted = cl.slice().sort((a, b) => b.r - a.r);
+  const line = (t) => `${tg.esc(t.symbol)} ${t.side === 'long' ? 'L' : 'S'} ${t.r >= 0 ? '+' : ''}${t.r.toFixed(2)} R (${tg.esc(t.exit_reason)})`;
+  const reasons = {}; for (const t of cl) reasons[t.exit_reason] = (reasons[t.exit_reason] || 0) + 1;
+  const ss = sessions.filter((x) => x.started >= since);
+  const sc = scans.filter((x) => x.created >= since);
+  const freq = {}; for (const x of sc) for (const y of x.top) freq[y.s] = (freq[y.s] || 0) + 1;
+  const topSyms = Object.entries(freq).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([s, k]) => `${s} (${k}×)`).join(', ');
+  const verdict = n < 20 ? '🟡 Noch zu wenige Trades für eine Aussage (Faustregel: ab ca. 30).' : avgR > 0.05 ? '🟢 Positiver Schnitt nach Kosten.' : avgR < -0.05 ? '🔴 Negativer Schnitt nach Kosten – Regeln/Spread prüfen.' : '🟡 Etwa ±0 nach Kosten.';
+  return `📊 <b>Wochenbericht Trade Radar</b> (${new Date(since).toLocaleDateString('de-DE')} – ${new Date(now).toLocaleDateString('de-DE')})\n\n` +
+    `<b>Spielgeld-Depot</b>: ${n} Trades · Treffer ${n ? Math.round((wins / n) * 100) : 0} % · Ø ${avgR >= 0 ? '+' : ''}${avgR.toFixed(2)} R · ${sum >= 0 ? '+' : ''}${tg.f(sum, 0)} ${cur}\n` +
+    `Kontostand ${tg.f(P?.equity ?? 0, 0)} ${cur} (Start ${tg.f(P?.start_capital ?? 0, 0)})\n` +
+    (n ? `Ausstiege: ${Object.entries(reasons).map(([k, v]) => `${tg.esc(k)} ${v}`).join(', ')}\n` : '') +
+    (n ? `Bester: ${line(sorted[0])}\nSchlechtester: ${line(sorted[n - 1])}\n` : '') +
+    `\n<b>Sessions</b>: ${ss.length}${ss.length ? ' · Ergebnis ' + ss.map((x) => `${(((x.end_equity - x.start_capital) / x.start_capital) * 100).toFixed(1)} %`).join(', ') : ''}\n` +
+    `<b>Scans</b>: ${sc.length}${topSyms ? ' · am häufigsten oben: ' + topSyms : ''}\n\n${verdict}\n` +
+    `<i>Deine echten Trades aus der App stehen nur im Journal auf dem Handy (nicht auf GitHub).</i>${SITE ? '\n' + SITE : ''}`;
+}
 const writeJson = (p, v) => fs.writeFileSync(p, JSON.stringify(v));
 const round = (b) => ({ t: b.t, o: b.o.map(r4), h: b.h.map(r4), l: b.l.map(r4), c: b.c.map(r4), v: b.v });
 const r4 = (x) => Math.round(x * 1e4) / 1e4;
@@ -83,4 +113,5 @@ writeJson(`${D}/paper.json`, state);
 for (const m of tradeEvents(before, state, state.currency)) await tg.send(m);
 const extra = (process.env.SNAPSHOT_SYMBOLS || '').split(/[\s,;]+/).map((x) => x.trim().toUpperCase()).filter(Boolean);
 await snapshots([...(S.snapshot_symbols || []), ...extra, ...(mode === 'scan' ? [] : top.map((x) => x.symbol))]);
+if (extra.length) await ensureFundamentals(extra, console.log).catch((e) => console.log('Fundamentaldaten: ' + e.message));
 console.log(`Fertig. Depot: ${state.equity.toFixed(2)} ${state.currency}, offen: ${state.open.length}, abgeschlossen: ${state.closed.length}`);

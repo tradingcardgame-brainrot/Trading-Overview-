@@ -3,6 +3,7 @@
 // Kerze trifft Stop und Ziel gleichzeitig -> als Stop gewertet (konservativ).
 import { chart } from './yahoo.mjs';
 import { sessions } from '../site/core/indicators.js';
+import { manageStop } from '../site/core/manage.js';
 
 const BAR = 5 * 60e3;
 
@@ -12,7 +13,8 @@ export function newState(S) {
 
 export function rulesText(S) {
   return `nur grüne Signale (|Score| ≥ ${S.paper_min_score}, Ø ≥ ${S.paper_min_avg_r} R bei n ≥ ${S.paper_min_trades}, CRV ≥ ${S.paper_min_rr}), ` +
-    `Risiko ${S.risk_per_trade_pct} % pro Trade, max. ${S.max_position_pct} % Einsatz je Position, Spread ${S.spread_pct} %, Hebel ≤ ${S.max_leverage}x, Ausstieg spätestens zum Handelsschluss`;
+    `Risiko ${S.risk_per_trade_pct} % pro Trade, max. ${S.max_position_pct} % Einsatz je Position, Spread ${S.spread_pct} % + ${S.fee_eur ?? 1} € Gebühr je Order, Hebel ≤ ${S.max_leverage}x, ` +
+    `Stop ab +1 R auf Einstieg, ab +1,5 R mitlaufend, max. ${S.max_trades_day ?? '∞'} Trades/Tag, Pause ab −${S.day_loss_limit_pct ?? '∞'} % am Tag, keine Quartalszahlen-Tage, Ausstieg spätestens zum Handelsschluss`;
 }
 
 /** Ergebnis eines Trades bei Ausstiegskurs x (in Basiswert). */
@@ -22,7 +24,7 @@ export function settleAt(tr, exit, reason, when, S) {
   let ret = tr.leverage * move - S.spread_pct / 100;
   if (reason === 'Knock-out') ret = -1;
   ret = Math.max(-1, ret);
-  const pnl = tr.amount * ret;
+  const pnl = tr.amount * ret - 2 * (S.fee_eur ?? 1);
   return { ...tr, exit, exit_reason: reason, closed: when, ret, pnl, r: pnl / tr.risk_amount };
 }
 
@@ -33,7 +35,8 @@ export function evaluate(tr, bars, now, S) {
   for (let i = 0; i < bars.t.length; i++) if (bars.t[i] <= tr.opened) k = i;
   if (k < 0) return null;
   const firstFull = Math.floor(tr.opened / BAR) * BAR + BAR; // erst Kerzen NACH dem Einstieg zählen
-  let last = k;
+  let last = k, stop = tr.stop, best = tr.entry;
+  const manage = S.paper_manage !== false && tr.atr > 0;
   for (let u = k + 1; u < bars.t.length; u++) {
     if (sess[u] !== sess[k]) return settleAt(tr, bars.c[last], 'Handelsschluss', bars.t[last] + BAR, S);
     if (bars.t[u] < firstFull) continue;
@@ -41,11 +44,15 @@ export function evaluate(tr, bars, now, S) {
     if (tr.max_hold_min && bars.t[u] >= tr.opened + tr.max_hold_min * 60e3) return settleAt(tr, bars.o[u], 'Haltedauer', bars.t[u], S);
     const lo = bars.l[u], hi = bars.h[u];
     const hitKo = d > 0 ? lo <= tr.ko : hi >= tr.ko;
-    const hitStop = d > 0 ? lo <= tr.stop : hi >= tr.stop;
+    const hitStop = d > 0 ? lo <= stop : hi >= stop;
     const hitTgt = d > 0 ? hi >= tr.target : lo <= tr.target;
     if (hitKo && !hitStop) return settleAt(tr, tr.ko, 'Knock-out', bars.t[u], S);
-    if (hitStop) return settleAt(tr, tr.stop, 'Stop', bars.t[u], S);
+    if (hitStop) return settleAt(tr, stop, stop === tr.stop ? 'Stop' : 'Stop (nachgezogen)', bars.t[u], S);
     if (hitTgt) return settleAt(tr, tr.target, 'Ziel', bars.t[u], S);
+    if (manage) { // gleiche Regel wie App/Wächter, wirkt ab der nächsten Kerze
+      best = d > 0 ? Math.max(best, hi) : Math.min(best, lo);
+      stop = manageStop({ side: tr.side, entry: tr.entry, stop0: tr.stop, stop, best }, tr.atr).stop;
+    }
   }
   if (now - bars.t[last] > 45 * 60e3) return settleAt(tr, bars.c[last], 'Handelsschluss', bars.t[last] + BAR, S);
   return null; // läuft noch
@@ -76,9 +83,16 @@ export function qualifies(x, S) {
 
 export function openTrades(state, top, S, log = console.log, now = Date.now()) {
   const openSyms = new Set(state.open.map((t) => t.symbol));
+  // Tageslimits (wie in der App): max. Trades pro Tag und Pause nach Tagesverlust
+  const day = (ms) => new Date(ms).toISOString().slice(0, 10), today = day(now);
+  const closedToday = state.closed.filter((t) => day(t.opened) === today);
+  const dayPnl = closedToday.reduce((s, t) => s + t.pnl, 0);
+  let tradesToday = closedToday.length + state.open.filter((t) => day(t.opened) === today).length;
+  if (S.day_loss_limit_pct && dayPnl <= -((state.equity - dayPnl) * S.day_loss_limit_pct) / 100) { log(`Tagesverlust-Limit (−${S.day_loss_limit_pct} %) erreicht – heute keine neuen Trades`); return; }
   let committed = state.open.reduce((s, t) => s + t.amount, 0);
   for (const x of top) {
     if (state.open.length >= S.max_open_positions) break;
+    if (S.max_trades_day && tradesToday >= S.max_trades_day) { log(`Tageslimit ${S.max_trades_day} Trades erreicht`); break; }
     if (openSyms.has(x.symbol) || !qualifies(x, S)) continue;
     const L = Math.min(x.bestLev, S.max_leverage), d = x.direction;
     const entry = x.price, stop = x.plan.stop, target = x.plan.target;
@@ -90,8 +104,8 @@ export function openTrades(state, top, S, log = console.log, now = Date.now()) {
     amount = Math.round(amount * 100) / 100;
     const tr = { id: `${x.symbol}-${now}`, symbol: x.symbol, side: d > 0 ? 'long' : 'short', leverage: L, entry, stop, target, ko,
       amount, risk_amount: amount * lossFrac, opened: now, score: x.score, hist_avg_r: x.calibration.avgR, hist_n: x.calibration.n,
-      max_hold_min: S.max_hold_min || null };
-    state.open.push(tr); openSyms.add(x.symbol); committed += amount;
+      max_hold_min: S.max_hold_min || null, atr: x.atr || null };
+    state.open.push(tr); openSyms.add(x.symbol); committed += amount; tradesToday++;
     log(`Eröffnet ${x.symbol} ${tr.side} ${L}x: Einsatz ${amount.toFixed(0)} ${state.currency}, Stop ${stop.toFixed(2)}, Ziel ${target.toFixed(2)}`);
   }
 }

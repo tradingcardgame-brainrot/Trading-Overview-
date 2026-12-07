@@ -3,19 +3,19 @@ name: Trade Radar
 on:
   schedule:
     # Zeiten in UTC (Berlin Winter = UTC+1, Sommer = UTC+2). GitHub startet geplante Läufe teils mit Verzögerung.
-    - cron: '20 15 * * 1-5'   # Scan 1  (16:20 Berlin im Winter) – US seit ~45 min offen, Xetra noch offen
-    - cron: '30 18 * * 1-5'   # Scan 2  (19:30 Berlin im Winter) – nur noch US offen
-    - cron: '45 16 * * 1-5'   # Abrechnung nach Xetra-Schluss
+    - cron: '20 15 * * 1-5'   # Scan 1  (16:20 Berlin im Winter) – US seit ~50 min offen
+    - cron: '30 18 * * 1-5'   # Scan 2  (19:30 Berlin im Winter)
     - cron: '20 21 * * 1-5'   # Abrechnung nach US-Schluss
+    - cron: '40 21 * * 5'     # Wochenbericht freitags (22:40 Berlin im Winter)
   workflow_dispatch:
     inputs:
       mode:
-        description: 'scan = Scanner + Depot, settle = nur abrechnen, site = nur Website neu bauen'
+        description: 'scan = Scanner + Depot, settle = nur abrechnen, site = nur Website neu bauen, report = Wochenbericht'
         type: choice
-        options: [scan, settle, site, notify-test]
+        options: [scan, settle, site, notify-test, report]
         default: scan
       symbols:
-        description: 'Optional: Aktien für verzögerte Kurs-Schnappschüsse (z. B. RHM.DE, SAP)'
+        description: 'Optional: Aktien für verzögerte Kurs-Schnappschüsse + Fundamentaldaten (z. B. AAPL, NVDA)'
         required: false
         default: ''
   push:
@@ -57,7 +57,8 @@ jobs:
             push) M=site ;;
             schedule)
               case "${{ github.event.schedule }}" in
-                "45 16 * * 1-5"|"20 21 * * 1-5") M=settle ;;
+                "20 21 * * 1-5") M=settle ;;
+                "40 21 * * 5") M=report ;;
               esac ;;
           esac
           echo "mode=$M" >> "$GITHUB_OUTPUT"
@@ -67,6 +68,7 @@ jobs:
         run: node scripts/run.mjs ${{ steps.mode.outputs.mode }}
         env:
           SNAPSHOT_SYMBOLS: ${{ inputs.symbols }}
+          FINNHUB_KEY: ${{ secrets.FINNHUB_KEY }}
           ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}
           ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}

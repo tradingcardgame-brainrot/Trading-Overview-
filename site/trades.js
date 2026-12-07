@@ -4,6 +4,8 @@ import { usRegular, isUS } from './datafeed.js';
 import { fmt } from './chart.js';
 import { check } from './core/leverage.js';
 import { G, Y, R, rrColor, edgeColor } from './core/colors.js';
+import { costs, warrant, pickRatio } from './core/costs.js';
+import { manageStop, nextStep } from './core/manage.js';
 
 const KEY = 'tr_trades';
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -29,9 +31,10 @@ function nyMinutesToClose(now = Date.now()) {
   const m = (+p.find((x) => x.type === 'hour').value % 24) * 60 + +p.find((x) => x.type === 'minute').value;
   return 960 - m;
 }
-export function sizing(capital, riskPct, entry, stop, L, spreadPct) {
+export function sizing(capital, riskPct, entry, stop, L, spreadPct, feeEur = 0) {
   const lossFrac = L * (Math.abs(entry - stop) / entry) + spreadPct / 100;
-  const amount = Math.min((capital * riskPct) / 100 / lossFrac, capital * 0.25);
+  // Risiko-Budget minus Gebühren (Kauf + Verkauf) / Verlust je € Einsatz am Stop
+  const amount = Math.min(((capital * riskPct) / 100 - 2 * feeEur) / lossFrac, capital * 0.25);
   return { amount: Math.max(0, Math.floor(amount)), lossFrac };
 }
 function suggestion(sym, res, side) {
@@ -41,12 +44,24 @@ function suggestion(sym, res, side) {
   const L = okLev.includes(+S.leverage) ? +S.leverage : okLev.length ? okLev[okLev.length - 1] : +S.leverage;
   let hold = 120; // = Backtest-Horizont (24 Kerzen à 5 min)
   if (isUS(sym) && usRegular(Date.now())) hold = Math.max(5, Math.min(hold, nyMinutesToClose() - 15));
-  const sz = sizing(+S.capital, +S.riskPct, res.price, p.stop, L, +S.spreadPct);
+  const sz = sizing(+S.capital, +S.riskPct, res.price, p.stop, L, +S.spreadPct, +S.feeEur || 0);
   return { symbol: sym, side, entryMode: 'markt', entry: res.price, stop: p.stop, target: p.target, leverage: L,
     spreadPct: +S.spreadPct, capital: +S.capital, riskPct: +S.riskPct, amount: sz.amount, holdMin: hold };
 }
 
 // ---------------- Formular ----------------
+function dayStats() {
+  const d = new Date().toDateString();
+  const tt = trades.filter((t) => new Date(t.createdAt).toDateString() === d && t.status !== 'abgebrochen');
+  return { n: tt.length, pnl: tt.filter((t) => t.status === 'beendet').reduce((s, t) => s + t.pnl, 0) };
+}
+function dayLock() {
+  const S = ctx.S, ds = dayStats();
+  if (+S.maxTradesDay > 0 && ds.n >= +S.maxTradesDay) return `Tageslimit erreicht: heute schon ${ds.n} Trades (max. ${S.maxTradesDay})`;
+  if (+S.maxDayLossPct > 0 && ds.pnl <= -(+S.capital * +S.maxDayLossPct) / 100) return `Tagesverlust-Limit erreicht: ${fmt(ds.pnl, 0)} € (max. −${S.maxDayLossPct} % = −${fmt((+S.capital * +S.maxDayLossPct) / 100, 0)} €)`;
+  return null;
+}
+
 export function openPlanner(sym, sheetEl, openSheet) {
   const res = ctx.getRes(sym);
   if (!res) return;
@@ -55,8 +70,14 @@ export function openPlanner(sym, sheetEl, openSheet) {
     const D = f.side === 'long' ? 1 : -1;
     const lev = check(D, f.entry, f.stop, f.target, res.atr, [f.leverage], f.spreadPct)[0];
     const rr = ((f.target - f.entry) * D) / ((f.entry - f.stop) * D);
-    const sz = sizing(f.capital, f.riskPct, f.entry, f.stop, f.leverage, f.spreadPct);
-    const winEur = (f.amount * lev.atTarget) / 100, lossEur = (f.amount * lev.atStop) / 100;
+    const fee = +ctx.S.feeEur || 0;
+    const sz = sizing(f.capital, f.riskPct, f.entry, f.stop, f.leverage, f.spreadPct, fee);
+    const winEur = (f.amount * lev.atTarget) / 100 - 2 * fee, lossEur = (f.amount * lev.atStop) / 100 - 2 * fee;
+    const co = costs({ amount: f.amount, spreadPct: f.spreadPct, feeEur: fee, leverage: f.leverage, entry: f.entry, stop: f.stop, target: f.target });
+    const fxv = ctx.getFx?.()?.usdPerEur || null;
+    const ratio = pickRatio(f.entry, f.leverage);
+    const w = warrant({ side: f.side, price: f.entry, leverage: f.leverage, ratio, usdPerEur: fxv, spreadPct: f.spreadPct });
+    const lock = dayLock();
     const ci = res.calibration, warn = [];
     if (!(rr > 0) || (f.stop - f.entry) * D >= 0) warn.push([R, 'Stop liegt auf der falschen Seite des Einstiegs']);
     if ((f.target - f.entry) * D <= 0) warn.push([R, 'Ziel liegt auf der falschen Seite des Einstiegs']);
@@ -69,6 +90,11 @@ export function openPlanner(sym, sheetEl, openSheet) {
     if (isUS(sym) && !usRegular(Date.now())) warn.push([Y, 'US-Börse geschlossen – Überwachung startet ab ca. 15:30 Uhr']);
     if (res.source === 'snapshot') warn.push([R, 'Nur verzögerte Daten – keine Live-Überwachung möglich']);
     if (f.amount > sz.amount * 1.05) warn.push([Y, `Einsatz über deinem Risiko-Limit (empfohlen ${sz.amount} €)`]);
+    if (co.color === R) warn.push([R, `Kosten zu hoch: ${co.costR.toFixed(2)} R (${fmt(co.totalEur, 2)} €)${isFinite(co.minAmount) ? ` – lohnt erst ab ca. ${fmt(Math.ceil(co.minAmount / 10) * 10, 0)} € Einsatz` : ' – Spread zu groß für diesen Stop'}`]);
+    else if (co.color === Y) warn.push([Y, `Kosten spürbar: ${co.costR.toFixed(2)} R${isFinite(co.minAmount) ? ` (gut ab ca. ${fmt(Math.ceil(co.minAmount / 10) * 10, 0)} € Einsatz)` : ''}`]);
+    if (res.earnings && res.earnings.risk !== 'gering') warn.push([res.earnings.risk === 'hoch' ? R : Y, `${res.earnings.label} – starke Kurssprünge möglich, nicht über Nacht halten`]);
+    if (res.regimeAgainst) warn.push([Y, `Gegen die Marktlage (${res.regime.label}) – Score abgeschwächt`]);
+    if (lock) warn.push([R, lock + ' – neue Trades gesperrt (änderbar in ⚙︎)']);
     const amp = warn.some((w) => w[0] === R) ? R : warn.length ? Y : G;
     const inp = (k, step = '0.01') => `<input data-k="${k}" type="number" step="${step}" inputmode="decimal" value="${+(+f[k]).toFixed(step === '1' ? 0 : 4)}">`;
     sheetEl.innerHTML = `
@@ -95,24 +121,28 @@ export function openPlanner(sym, sheetEl, openSheet) {
         <div class="stat"><div class="k">Knock-out ca.</div><div class="v ${lev.ok ? 'g' : 'r'}">${fmt(lev.ko)}</div><div class="k">${lev.koDistPct.toFixed(1)} % entfernt</div></div>
         <div class="stat"><div class="k">Bei Ziel</div><div class="v g">+${fmt(winEur, 0)} €</div><div class="k">${lev.atTarget.toFixed(1)} % auf den Schein</div></div>
         <div class="stat"><div class="k">Bei Stop</div><div class="v r">${fmt(lossEur, 0)} €</div><div class="k">${lev.atStop.toFixed(1)} %</div></div>
+        <div class="stat"><div class="k">Kosten (Spread + ${fmt(2 * fee, 2)} €)</div><div class="v ${cls(co.color)}">${fmt(co.totalEur, 2)} €</div><div class="k">${co.costR.toFixed(2)} R · nötige Treffer ${co.needHit != null ? (co.needHit * 100).toFixed(0) + ' %' : '–'}</div></div>
+        <div class="stat"><div class="k">Schein fair ≈</div><div class="v">${fmt(w.fair, 2)} ${w.currency}</div><div class="k">kaufen bis ${fmt(w.maxAsk, 2)} ${w.currency} · BV ${String(ratio).replace('.', ',')}</div></div>
         <div class="stat"><div class="k">Hist. ähnliche Signale</div><div class="v ${cls(edgeColor(ci))}">${ci.avgR != null ? (ci.avgR >= 0 ? '+' : '') + ci.avgR.toFixed(2) + ' R' : '–'}</div><div class="k">${ci.n != null ? `n=${ci.n}, Treffer ${(ci.hitRate * 100).toFixed(0)} %` : esc(ci.status)}</div></div>
       </div>
       <div class="warns">${warn.map(([c, t]) => `<div class="${cls(c)}">● ${esc(t)}</div>`).join('') || '<div class="g">● Alles stimmig</div>'}</div>
       <div class="card tr-hint"><b>So kaufst du in Trade Republic:</b> Suche ${esc(sym)} → Derivate → <b>Knock-out ${f.side === 'long' ? 'Long (Call)' : 'Short (Put)'}</b> → Hebel um <b>${f.leverage}x</b>,
-        Knock-out-Schwelle ${f.side === 'long' ? 'unter' : 'über'} <b>${fmt(f.stop)}</b> (ideal um ${fmt(lev.ko)}) → für ca. <b>${fmt(f.amount, 0)} €</b> kaufen.</div>
+        Knock-out-Schwelle ${f.side === 'long' ? 'unter' : 'über'} <b>${fmt(f.stop)}</b> (ideal um ${fmt(lev.ko)}) → Schein kostet bei Bezugsverhältnis ${String(ratio).replace('.', ',')} fair ca. <b>${fmt(w.fair, 2)} ${w.currency}</b>
+        (Briefkurs bis ${fmt(w.maxAsk, 2)} ${w.currency} ok) → für ca. <b>${fmt(f.amount, 0)} €</b> kaufen ≈ ${w.ask > 0 ? Math.floor(f.amount / w.ask) : '–'} Stück.
+        ${ctx.S.autoTrail !== false ? `<br>Ab ${fmt(f.entry + (f.side === 'long' ? 1 : -1) * Math.abs(f.entry - f.stop))} (+1 R) meldet die App: Stop auf Einstieg nachziehen.` : ''}</div>
       <p class="muted small">${ctx.S.ghToken ? '📲 Beim Start läuft zusätzlich der Telegram-Wächter auf GitHub (meldet sich auch bei gesperrtem Handy, ca. 30–60 s Verzögerung).' : '📲 Für Telegram-Alarme bei geschlossener App: GitHub-Schlüssel in ⚙︎ eintragen.'}</p>
-      <div class="row-btns"><button id="tpStart" class="primary">Trade starten</button><button id="tpCancel">Abbrechen</button></div>`;
+      <div class="row-btns"><button id="tpStart" class="primary" ${lock ? 'disabled' : ''}>${lock ? 'Gesperrt (Tageslimit)' : 'Trade starten'}</button><button id="tpCancel">Abbrechen</button></div>`;
     sheetEl.querySelectorAll('[data-side]').forEach((b) => (b.onclick = () => { f = { ...suggestion(sym, res, b.dataset.side), capital: f.capital, riskPct: f.riskPct }; render(); }));
     sheetEl.querySelectorAll('[data-k]').forEach((el) => (el.onchange = () => {
       const k = el.dataset.k;
       f[k] = k === 'entryMode' ? el.value : +el.value;
       if (k === 'entryMode' && el.value === 'markt') f.entry = res.price;
-      if (['entry', 'stop', 'leverage', 'spreadPct', 'capital', 'riskPct'].includes(k)) f.amount = sizing(f.capital, f.riskPct, f.entry, f.stop, f.leverage, f.spreadPct).amount;
+      if (['entry', 'stop', 'leverage', 'spreadPct', 'capital', 'riskPct'].includes(k)) f.amount = sizing(f.capital, f.riskPct, f.entry, f.stop, f.leverage, f.spreadPct, +ctx.S.feeEur || 0).amount;
       if (k === 'capital' || k === 'riskPct') { ctx.S.capital = f.capital; ctx.S.riskPct = f.riskPct; ctx.saveSettings(); }
       render();
     }));
     sheetEl.querySelector('#tpCancel').onclick = () => ctx.closeSheet();
-    sheetEl.querySelector('#tpStart').onclick = () => startTrade(f, lev, res);
+    sheetEl.querySelector('#tpStart').onclick = () => { if (!dayLock()) startTrade(f, lev, res); };
   };
   render();
   openSheet();
@@ -121,7 +151,7 @@ export function openPlanner(sym, sheetEl, openSheet) {
 function startTrade(f, lev, res) {
   requestNotify();
   const now = Date.now();
-  const t = { ...f, id: `${f.symbol}-${now}`, ko: lev.ko, createdAt: now, status: f.entryMode === 'markt' ? 'aktiv' : 'wartet',
+  const t = { ...f, id: `${f.symbol}-${now}`, ko: lev.ko, createdAt: now, stop0: f.stop, atr: res.atr, feeEur: +ctx.S.feeEur || 0, status: f.entryMode === 'markt' ? 'aktiv' : 'wartet',
     entryAt: f.entryMode === 'markt' ? now : null, entryFill: f.entryMode === 'markt' ? res.price : null, scoreAtStart: res.score };
   trades.push(t); save();
   ctx.ensureLoaded(t.symbol);
@@ -143,8 +173,10 @@ function close(t, price, reason) {
   let ret = t.leverage * ((price - entry) / entry) * D - t.spreadPct / 100;
   if (reason === 'Knock-out') ret = -1;
   ret = Math.max(-1, ret);
-  const riskAmt = t.amount * (t.leverage * (Math.abs(entry - t.stop) / entry) + t.spreadPct / 100);
-  Object.assign(t, { status: 'beendet', exitAt: Date.now(), exitPrice: price, exitReason: reason, pnl: t.amount * ret, ret, r: riskAmt > 0 ? (t.amount * ret) / riskAmt : 0 });
+  const fees = 2 * (t.feeEur || 0), s0 = t.stop0 ?? t.stop;
+  const riskAmt = t.amount * (t.leverage * (Math.abs(entry - s0) / entry) + t.spreadPct / 100) + fees;
+  const pnl = t.amount * ret - fees;
+  Object.assign(t, { status: 'beendet', exitAt: Date.now(), exitPrice: price, exitReason: reason, pnl, ret, r: riskAmt > 0 ? pnl / riskAmt : 0 });
   save();
   alertUser(`${t.symbol}: JETZT VERKAUFEN – ${reason}`, `Kurs ${fmt(price)}. Ergebnis ca. ${t.pnl >= 0 ? '+' : ''}${fmt(t.pnl, 0)} € (${(ret * 100).toFixed(1)} % auf den Schein).`, reason === 'Ziel' ? 'win' : 'sell');
 }
@@ -177,9 +209,24 @@ function monitor() {
     // aktiv
     t.maxP = Math.max(t.maxP ?? p, p); t.minP = Math.min(t.minP ?? p, p);
     if ((p - t.ko) * D <= 0) { close(t, t.ko, 'Knock-out'); continue; }
-    if ((p - t.stop) * D <= 0) { close(t, p, 'Stop'); continue; }
+    if ((p - t.stop) * D <= 0) { close(t, p, t.stop === (t.stop0 ?? t.stop) ? 'Stop' : 'nachgezogener Stop'); continue; }
     if ((p - t.target) * D >= 0) { close(t, p, 'Ziel'); continue; }
     if (now - t.entryAt > t.holdMin * 60e3) { close(t, p, 'Haltedauer abgelaufen'); continue; }
+    // Live-Anpassung 1: Stop nachziehen (ab +1 R auf Einstieg, ab +1,5 R mitlaufend)
+    if (ctx.S.autoTrail !== false) {
+      const best = D > 0 ? t.maxP : t.minP, e0 = t.entryFill ?? t.entry;
+      const atr = ctx.getRes(t.symbol)?.atr || t.atr || 0;
+      const m = manageStop({ side: t.side, entry: e0, stop0: t.stop0 ?? t.stop, stop: t.stop, best }, atr);
+      if (m.stop !== t.stop) {
+        const risk0 = Math.abs(e0 - (t.stop0 ?? t.stop));
+        t.stop = m.stop; save();
+        if (m.why === 'breakeven' && !t.toldBE) { t.toldBE = true; t.toldStop = t.stop; save(); alertUser(`${t.symbol}: Stop auf Einstieg ${fmt(t.stop)} nachziehen`, `+${m.favR.toFixed(1)} R erreicht – der Trade ist jetzt abgesichert. In Trade Republic die Stop-Order anpassen.`, 'buy'); }
+        else if (Math.abs(t.stop - (t.toldStop ?? t.stop0)) >= 0.25 * risk0) { t.toldStop = t.stop; save(); alertUser(`${t.symbol}: Stop nachziehen auf ${fmt(t.stop)}`, `Kurs ${fmt(p)} (+${m.favR.toFixed(1)} R). Stop läuft mit dem Kurs (1 ATR Abstand).`, 'buy'); }
+      }
+    }
+    // Live-Anpassung 2: Signal kippt gegen den Trade
+    const cur = ctx.getRes(t.symbol);
+    if (cur && cur.direction === -D && !t.warnedFlip) { t.warnedFlip = true; save(); alertUser(`${t.symbol}: Signal gekippt`, `Score jetzt ${cur.score > 0 ? '+' : ''}${cur.score.toFixed(0)} (${cur.direction > 0 ? 'LONG' : 'SHORT'}) – gegen deinen Trade. Ausstieg erwägen.`, 'sell'); }
     if (us && usRegular(now) && nyMinutesToClose(now) <= 10 && !t.warnedClose) { t.warnedClose = true; save(); alertUser(`${t.symbol}: Börsenschluss in 10 min`, 'Für Daytrading jetzt verkaufen (Übernacht-Risiko, Kurslücken).', 'sell'); }
     if (us && !usRegular(now) && t.entryAt && usRegular(t.entryAt)) close(t, p, 'Handelsschluss');
   }
@@ -234,7 +281,8 @@ export function renderTrades(box, openSym) {
     const left = t.status === 'aktiv' ? Math.max(0, Math.round(t.holdMin - (Date.now() - t.entryAt) / 60e3)) : null;
     return `<div class="card trade"><div class="r1"><b>${esc(t.symbol)}</b> <span class="${D > 0 ? 'g' : 'r'}">${t.side.toUpperCase()} ${t.leverage}x</span>
       <span class="badge ${t.status === 'aktiv' ? 'live' : 'delayed'}">${t.status === 'aktiv' ? 'läuft' : 'wartet auf ' + (t.entryMode === 'limit' ? 'Limit' : 'Ausbruch')}</span></div>
-      <div class="kv">Einstieg <b>${fmt(e)}</b> · Kurs <b>${lp ? fmt(lp.p) : '–'}</b> · Stop <b class="r">${fmt(t.stop)}</b> · Ziel <b class="g">${fmt(t.target)}</b> · KO ${fmt(t.ko)}</div>
+      <div class="kv">Einstieg <b>${fmt(e)}</b> · Kurs <b>${lp ? fmt(lp.p) : '–'}</b> · Stop <b class="${t.stop0 != null && t.stop !== t.stop0 ? 'g' : 'r'}">${fmt(t.stop)}${t.stop0 != null && t.stop !== t.stop0 ? ' 🔒' : ''}</b> · Ziel <b class="g">${fmt(t.target)}</b> · KO ${fmt(t.ko)}</div>
+      ${t.status === 'aktiv' && t.stop0 != null && ctx.S.autoTrail !== false ? (() => { const ns = nextStep({ side: t.side, entry: e, stop0: t.stop0, stop: t.stop }); return `<div class="kv muted small">Nächster Schritt bei ${fmt(ns.at)}: ${ns.what}${t.warnedFlip ? ' · <span class="r">Signal gekippt</span>' : ''}</div>`; })() : ''}
       <div class="kv">Einsatz ${fmt(t.amount, 0)} € ${ret != null ? `· aktuell <b class="${ret >= 0 ? 'g' : 'r'}">${ret >= 0 ? '+' : ''}${fmt(t.amount * ret, 0)} € (${(ret * 100).toFixed(1)} %)</b>` : ''} ${left != null ? `· noch ${left} min` : ''}</div>
       <div class="row-btns"><button data-open="${esc(t.symbol)}">Chart</button><button data-close="${t.id}">${t.status === 'aktiv' ? 'Jetzt beenden (verkauft)' : 'Abbrechen'}</button></div></div>`;
   }).join('');
@@ -250,7 +298,7 @@ export function renderTrades(box, openSym) {
       <div class="stat"><div class="k">Ø Ergebnis</div><div class="v ${avgR > 0 ? 'g' : avgR < 0 ? 'r' : 'y'}">${avgR >= 0 ? '+' : ''}${avgR.toFixed(2)} R</div></div>
       <div class="stat"><div class="k">Summe (theoretisch)</div><div class="v ${sum > 0 ? 'g' : sum < 0 ? 'r' : 'y'}">${sum >= 0 ? '+' : ''}${fmt(sum, 0)} €</div></div></div>
       <div class="tablewrap"><table><tr><th>Trade</th><th>Ausstieg</th><th>R</th><th>€</th><th></th></tr>${rows || '<tr><td colspan=5 class="muted">noch keine</td></tr>'}</table></div>
-      <p class="muted small">Ergebnisse sind mit den Kursen gerechnet, bei denen die App gemeldet hat. Deine echten Kauf-/Verkaufskurse in Trade Republic können abweichen.</p></div>`;
+      <p class="muted small">Inkl. Spread und Order-Gebühren. Ergebnisse sind mit den Kursen gerechnet, bei denen die App gemeldet hat. Deine echten Kauf-/Verkaufskurse in Trade Republic können abweichen.</p></div>`;
   box.querySelectorAll('[data-open]').forEach((b) => (b.onclick = () => openSym(b.dataset.open)));
   box.querySelectorAll('[data-close]').forEach((b) => (b.onclick = () => { closeManual(b.dataset.close); renderTrades(box, openSym); }));
   box.querySelectorAll('[data-del]').forEach((b) => (b.onclick = () => { if (confirmDel()) { remove(b.dataset.del); renderTrades(box, openSym); } }));

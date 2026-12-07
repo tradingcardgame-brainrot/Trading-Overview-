@@ -5,6 +5,7 @@ import { calibrate, lookup } from './calibration.js';
 import { check, bestLeverage } from './leverage.js';
 import { PATTERN_INFO, PATTERN_NAMES } from './patterns.js';
 import { overall } from './colors.js';
+import { applyRegime } from './regime.js';
 
 export const DEFAULT_CFG = {
   intervalMin: 5, orbMinutes: 30, signalMinScore: 25, leverages: [5, 10, 15, 20],
@@ -20,7 +21,8 @@ export function analyze(bars, daily, cfg, cal, built = null) {
   const b = built || build(bars, daily, cfg);
   const { ind } = b, t = ind.n - 1;
   const lv = b.eng.at(t);
-  const price = ind.c[t], atr = ind.atr[t], score = b.score[t];
+  const price = ind.c[t], atr = ind.atr[t], rawScore = b.score[t];
+  const rg = applyRegime(rawScore, cfg.regime), score = rg.score;
   const direction = score >= cfg.signalMinScore ? 1 : score <= -cfg.signalMinScore ? -1 : 0;
   const D = direction || (score >= 0 ? 1 : -1);
   const side = D > 0 ? 'long' : 'short';
@@ -43,6 +45,7 @@ export function analyze(bars, daily, cfg, cal, built = null) {
     resistance: lv.resistance, resistanceStrength: lv.resistanceStrength, levels: lv.levels,
     lastTime: ind.t[t], ageMin: (Date.now() - ind.t[t]) / 60000 - cfg.intervalMin,
     rsi: ind.rsi[t], vwap: ind.vwap[t], built: b,
+    rawScore, regime: cfg.regime || null, regimeAgainst: rg.against, earnings: cfg.earnings || null,
   };
   res.ampel = overall(res);
   return res;

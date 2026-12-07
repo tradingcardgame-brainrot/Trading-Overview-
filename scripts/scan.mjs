@@ -5,9 +5,23 @@ import { build } from '../site/core/scoring.js';
 import { calibrate } from '../site/core/calibration.js';
 import { analyze, DEFAULT_CFG } from '../site/core/analyze.js';
 import { scoreFundamentals } from '../site/core/fundamentals.js';
+import { marketRegime } from '../site/core/regime.js';
+import { earningsInfo } from '../site/core/earnings.js';
+import { ensureFundamentals } from './sec.mjs';
+import { earningsCalendar } from './finnhub.mjs';
 
-export function cfgFrom(S, fund = 0) {
-  return { ...DEFAULT_CFG, spreadPct: S.spread_pct, leverage: S.leverage, maxLeverage: S.max_leverage, fundScore: fund };
+export function cfgFrom(S, fund = 0, extra = {}) {
+  const feePct = (200 * (S.fee_eur ?? 1)) / (S.typical_amount_eur || 500); // Order-Gebühr Kauf+Verkauf in % des Einsatzes
+  return { ...DEFAULT_CFG, spreadPct: S.spread_pct, leverage: S.leverage, maxLeverage: S.max_leverage, fundScore: fund, feePct, ...extra };
+}
+/** Marktlage (SPY + QQQ) – auch von der Session genutzt. */
+export async function getRegime(log = console.log) {
+  try {
+    const [a, b] = await Promise.all([chart('SPY', '5m', '5d'), chart('QQQ', '5m', '5d')]);
+    const rg = marketRegime([{ sym: 'SPY', bars: a.bars }, { sym: 'QQQ', bars: b.bars }]);
+    if (rg) log(`Marktlage: ${rg.label} (${rg.v.toFixed(2)}; ${rg.rows.map((x) => `${x.sym} ${x.chg != null ? (x.chg >= 0 ? '+' : '') + x.chg.toFixed(2) + ' %' : ''}`).join(', ')})`);
+    return rg;
+  } catch (e) { log('Marktlage nicht ermittelbar: ' + e.message); return null; }
 }
 function fundScore(sym) {
   try { return scoreFundamentals(JSON.parse(fs.readFileSync(`site/data/fundamentals/${sym}.json`, 'utf8'))).score; } catch { return 0; }
@@ -33,6 +47,9 @@ export async function scan(universe, S, log = console.log) {
     } catch (e) { log('SPY-Vorabprüfung fehlgeschlagen (' + e.message + ') – scanne trotzdem.'); }
     try { await prefetch(universe.map((u) => u.s), '5m', '5d'); } catch (e) { log('Alpaca-Abruf fehlgeschlagen: ' + e.message); }
   } else log('Kursquelle Yahoo (keine Alpaca-Schlüssel hinterlegt)');
+  const regime = await getRegime(log);
+  const earn = await earningsCalendar(8, log);
+  if (earn) try { fs.writeFileSync('site/data/earnings.json', JSON.stringify({ created: Date.now(), list: earn })); } catch {}
   // ---- Stufe 1: alle Aktien, 5 Tage 5-min-Kerzen ----
   const deadline = t0 + (S.stage1_max_min ?? 10) * 60e3;
   const okBefore = stats.ok;
@@ -47,7 +64,9 @@ export async function scan(universe, S, log = console.log) {
     let dv = 0; for (let i = 0; i < n; i++) dv += bars.c[i] * bars.v[i];
     const days = new Set(bars.t.map((t) => new Date(t).toISOString().slice(0, 10))).size || 1;
     if (dv / days < S.min_dollar_volume) return { s: u.s, reject: 'zu wenig Umsatz' };
-    const c = cfgFrom(S, fundScore(u.s));
+    const ei = earningsInfo(u.s, earn);
+    if (ei && ei.risk !== 'gering' && S.skip_earnings !== false) return { s: u.s, reject: 'Quartalszahlen heute/morgen' };
+    const c = cfgFrom(S, fundScore(u.s), { regime });
     const b = build(bars, null, c);
     const ap = atrPct(b.ind);
     if (ap < S.min_atr_pct || ap > S.max_atr_pct) return { s: u.s, reject: 'Schwankung unpassend' };
@@ -71,9 +90,11 @@ export async function scan(universe, S, log = console.log) {
   if (source === 'alpaca' && passed.length) {
     try { await prefetch(passed.map((x) => x.s), '5m', '60d'); await prefetch(passed.map((x) => x.s), '1d', '1y'); } catch (e) { log('Alpaca-Abruf Stufe 2 fehlgeschlagen: ' + e.message); }
   }
+  if (passed.length) await ensureFundamentals(passed.map((x) => x.s), log).catch((e) => log('Fundamentaldaten: ' + e.message));
   const { results: s2 } = await pool(passed, Math.min(4, S.concurrency || 4), async (x) => {
     const [{ bars, meta }, d] = await Promise.all([chart(x.s, '5m', '60d'), chart(x.s, '1d', '1y').catch(() => null)]);
-    const c = cfgFrom(S, fundScore(x.s));
+    const fund = fundScore(x.s);
+    const c = cfgFrom(S, fund, { regime, earnings: earningsInfo(x.s, earn) });
     const b = build(bars, d?.bars, c);
     const cal = calibrate(b, c);
     const r = analyze(bars, d?.bars, c, cal, b);
@@ -86,6 +107,8 @@ export async function scan(universe, S, log = console.log) {
       plan: r.plan, side: r.side, atr: r.atr, bestLev: r.bestLev?.leverage || null, ko: r.bestLev?.ko || null,
       ampel: r.ampel, patterns: [...new Set(r.active.map((a) => a.short))], rank,
       support: r.support, resistance: r.resistance, lastBar: r.lastTime,
+      rawScore: r.rawScore, regimeAgainst: r.regimeAgainst, earnings: r.earnings, fund,
+      managed: cal.managed ? { avgR: cal.managed.avgR, n: cal.managed.n } : null, plain: cal.plain ? { avgR: cal.plain.avgR, n: cal.plain.n } : null,
       _bars: bars, _daily: d?.bars,
     };
   });
@@ -97,7 +120,9 @@ export async function scan(universe, S, log = console.log) {
   return {
     created: Date.now(), durationS: Math.round((Date.now() - t0) / 1000),
     funnel: { universe: universe.length, stage1Pass: s1.filter((x) => x?.pass).length, stage2: passed.length, rejects },
-    errors, settings: { spread_pct: S.spread_pct, leverage: S.leverage }, top,
+    errors, settings: { spread_pct: S.spread_pct, leverage: S.leverage, fee_eur: S.fee_eur ?? 1 }, top,
+    regime: regime ? { v: regime.v, dir: regime.dir, label: regime.label, rows: regime.rows.map(({ sym, v, chg }) => ({ sym, v, chg })) } : null,
+    earningsSource: earn ? 'finnhub' : null,
     source, error: blocked ? (source === 'yahoo'
       ? 'Yahoo blockiert Anfragen von GitHub-Servern (HTTP 429). Lösung: kostenlose Alpaca-Schlüssel als GitHub-Secrets hinterlegen (siehe README).'
       : `Alpaca liefert keine Daten: ${stats.lastError}`) : null,

@@ -37,6 +37,7 @@
       <label class="quick">Hebel <select id="qLev"><option>5</option><option>10</option><option>15</option><option>20</option></select>x</label>
       <button id="qColors" class="chip" title="Farbmodus">Ampel</button>
     </div>
+    <div id="marketBar" class="marketbar"></div>
     <div id="favBar" class="favbar"></div>
     <div id="grid" class="grid n0"></div>
     <div id="emptyHint" class="hint">
@@ -75,6 +76,11 @@
       <label>Ab welchem |Score| ein Signal gilt <input id="sMin" type="number" step="1" min="5" max="80"></label>
       <label>Trading-Kapital in € <span class="muted">(für den Einsatz-Vorschlag im Trade-Planer)</span><input id="sCap" type="number" step="50" min="0" inputmode="decimal"></label>
       <label>Risiko pro Trade in % vom Kapital <input id="sRisk" type="number" step="0.1" min="0.1" inputmode="decimal"></label>
+      <label>Gebühr pro Order in € <span class="muted">(Trade Republic: 1 € beim Kauf + 1 € beim Verkauf)</span><input id="sFee" type="number" step="0.1" min="0" inputmode="decimal"></label>
+      <label>Max. Trades pro Tag <span class="muted">(danach sperrt der Trade-Planer, 0 = aus)</span><input id="sMaxTrades" type="number" step="1" min="0" inputmode="numeric"></label>
+      <label>Tagesverlust-Limit in % vom Kapital <span class="muted">(danach keine neuen Trades, 0 = aus)</span><input id="sMaxLoss" type="number" step="0.5" min="0" inputmode="decimal"></label>
+      <label class="row"><input id="sTrail" type="checkbox"> Stop automatisch nachziehen (ab +1 R auf Einstieg, ab +1,5 R mitlaufend)</label>
+      <label>EUR/USD-Kurs für Scheinpreise <span class="muted">(leer = automatisch, EZB-Referenzkurs)</span><input id="sFx" type="number" step="0.0001" min="0" inputmode="decimal" placeholder="automatisch"></label>
       <label>Farbmodus <select id="sColor"><option value="ampel">Ampel (rot/gelb/grün)</option><option value="classic">Klassisch</option></select></label>
     </div>
     <div class="card">
@@ -108,6 +114,7 @@
       <div class="row-btns"><button id="tgTest">Telegram testen</button></div>
       <div id="tgOut" class="small" style="margin-top:6px"></div>
     </div>
+    <div class="card" id="costCard"></div>
     <button id="sSave" class="primary">Speichern</button>
     <p class="muted small">Kein Anlageberater. Alle Prozentwerte sind historische Häufigkeiten, keine Garantie.</p>
   </section>

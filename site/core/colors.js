@@ -68,9 +68,12 @@ export function levelColors(res, plan, D) {
 export function overall(res) {
   const ci = res.calibration;
   if (res.direction === 0) return { color: R, text: 'kein Signal' };
+  if (res.earnings?.risk === 'hoch') return { color: R, text: 'Quartalszahlen heute' };
   if (res.plan.rr < 1) return { color: R, text: 'Ziel näher als Stop' };
   if (ci.status === 'ok' && ci.avgR < -0.05) return { color: R, text: 'historisch negativ' };
   if (!res.bestLev) return { color: R, text: 'kein Hebel mit KO hinter Stop' };
+  if (res.regimeAgainst) return { color: Y, text: 'gegen den Gesamtmarkt' };
+  if (res.earnings?.risk === 'morgen') return { color: Y, text: 'Zahlen morgen – vor Schluss raus' };
   if (ci.status === 'ok' && ci.avgR > 0.05 && res.plan.rr >= 1.2 && Math.abs(res.score) >= 40) return { color: G, text: 'Signal stimmig' };
   return { color: Y, text: 'gemischt' };
 }
