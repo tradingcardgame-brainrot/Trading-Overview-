@@ -12,9 +12,9 @@ export function newState(S) {
 }
 
 export function rulesText(S) {
-  return `nur grüne Signale (|Score| ≥ ${S.paper_min_score}, Ø ≥ ${S.paper_min_avg_r} R bei n ≥ ${S.paper_min_trades}, CRV ≥ ${S.paper_min_rr}), ` +
+  return `Signale mit |Score| ≥ ${S.paper_min_score} (hist. Ø ≥ ${S.paper_min_avg_r} R bei n ≥ ${S.paper_min_trades}, CRV ≥ ${S.paper_min_rr}), ` +
     `Risiko ${S.risk_per_trade_pct} % pro Trade, max. ${S.max_position_pct} % Einsatz je Position, Spread ${S.spread_pct} % + ${S.fee_eur ?? 1} € Gebühr je Order, Hebel ≤ ${S.max_leverage}x, ` +
-    `Stop ab +1 R auf Einstieg, ab +1,5 R mitlaufend, max. ${S.max_trades_day ?? '∞'} Trades/Tag, Pause ab −${S.day_loss_limit_pct ?? '∞'} % am Tag, keine Quartalszahlen-Tage, Ausstieg spätestens zum Handelsschluss`;
+    `Stop ab +1 R auf Einstieg, ab +1,5 R mitlaufend, max. ${S.max_trades_day ?? '∞'} Trades/Tag, Pause ab −${S.day_loss_limit_pct ?? "∞"} % am Tag, ${S.skip_earnings === false ? "auch an Quartalszahlen-Tagen" : "keine Quartalszahlen-Tage"}, Ausstieg spätestens zum Handelsschluss`;
 }
 
 /** Ergebnis eines Trades bei Ausstiegskurs x (in Basiswert). */
@@ -78,8 +78,8 @@ export async function settle(state, S, log = console.log, now = Date.now()) {
 
 export function qualifies(x, S) {
   const ci = x.calibration;
-  return x.direction !== 0 && Math.abs(x.score) >= S.paper_min_score && ci.status === 'ok' && ci.n >= S.paper_min_trades &&
-    ci.avgR >= S.paper_min_avg_r && x.plan.rr >= S.paper_min_rr && x.bestLev;
+  return x.direction !== 0 && Math.abs(x.score) >= S.paper_min_score && (ci.n ?? 0) >= S.paper_min_trades &&
+    ci.avgR != null && ci.avgR >= S.paper_min_avg_r && x.plan.rr >= S.paper_min_rr && x.bestLev;
 }
 
 export function openTrades(state, top, S, log = console.log, now = Date.now()) {
@@ -105,8 +105,8 @@ export function openTrades(state, top, S, log = console.log, now = Date.now()) {
     amount = Math.round(amount * 100) / 100;
     const tr = { id: `${x.symbol}-${now}`, symbol: x.symbol, side: d > 0 ? 'long' : 'short', leverage: L, entry, stop, target, ko,
       amount, risk_amount: amount * lossFrac, opened: now, score: x.score, hist_avg_r: x.calibration.avgR, hist_n: x.calibration.n,
-      max_hold_min: S.max_hold_min || null, atr: x.atr || null };
+      max_hold_min: S.max_hold_min || null, atr: x.atr || null, mode: S.mode_name || 'safe' };
     state.open.push(tr); openSyms.add(x.symbol); committed += amount; tradesToday++;
-    log(`Eröffnet ${x.symbol} ${tr.side} ${L}x: Einsatz ${amount.toFixed(0)} ${state.currency}, Stop ${stop.toFixed(2)}, Ziel ${target.toFixed(2)}`);
+    log(`Eröffnet [${S.mode_label || 'Safe'}] ${x.symbol} ${tr.side} ${L}x: Einsatz ${amount.toFixed(0)} ${state.currency}, Stop ${stop.toFixed(2)}, Ziel ${target.toFixed(2)}`);
   }
 }

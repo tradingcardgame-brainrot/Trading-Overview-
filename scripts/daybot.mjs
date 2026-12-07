@@ -12,13 +12,15 @@ import { chart } from './yahoo.mjs';
 import { makeEvaluator } from './candidates.mjs';
 import { tradeEventsText } from './events.mjs';
 import * as tg from './notify.mjs';
+import { settingsFor, readMode } from './modes.mjs';
 
 const D = 'site/data', PAPER = `${D}/paper.json`, BOT = `${D}/bot.json`;
 const CYCLE = (+process.env.SESSION_CYCLE_SEC || 300) * 1000;
 const BUDGET = (+process.env.DAYBOT_MAX_MIN || 330) * 60e3; // Laufzeit dieses Laufs (GitHub-Limit 6 h)
 const NO_GIT = !!process.env.NO_GIT;
 const S0 = JSON.parse(fs.readFileSync('config/settings.json', 'utf8'));
-const S = { ...S0, max_hold_min: S0.session_max_hold_min ?? 120 };
+let mode = readMode(!NO_GIT);
+let S = settingsFor(S0, mode);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const readJson = (p, d) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return d; } };
 const t0 = Date.now();
@@ -30,11 +32,12 @@ const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' })
 const berlin = (ms) => new Date(ms).toLocaleTimeString('de-DE', { timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit' });
 
 const state = readJson(PAPER, null) || newState(S);
-state.rules = rulesText(S) + `, max. Haltedauer ${S.max_hold_min} min`;
+const setRules = () => (state.rules = `Modus ${S.mode_label}: ` + rulesText(S) + `, max. Haltedauer ${S.max_hold_min} min`);
+setRules();
 state.currency = S.currency || state.currency;
 const prevBot = readJson(BOT, {});
 const bot = { day: today, status: 'startet', started: prevBot.day === today ? prevBot.started : t0, run: t0, updated: t0, log: prevBot.day === today ? prevBot.log || [] : [],
-  candidates: prevBot.day === today ? prevBot.candidates || [] : [], regime: null, dayStartEquity: prevBot.day === today ? prevBot.dayStartEquity : state.equity, toldStart: prevBot.day === today && prevBot.toldStart };
+  candidates: prevBot.day === today ? prevBot.candidates || [] : [], regime: null, mode, dayStartEquity: prevBot.day === today ? prevBot.dayStartEquity : state.equity, toldStart: prevBot.day === today && prevBot.toldStart };
 const log = (m) => { const line = `${berlin(Date.now())}  ${m}`; console.log(line); bot.log.push(line); if (bot.log.length > 200) bot.log.shift(); };
 
 function save(commit) {
@@ -69,12 +72,31 @@ if (m < OPEN) { log('Zu früh gestartet – Abbruch.'); save(true); process.exit
 
 // ---------- 2) Handeln bis Börsenschluss (oder Laufzeit-Ende -> Folgelauf übernimmt) ----------
 const universe = await refreshUniverse(`${D}/universe.json`, S);
-const evaluate = makeEvaluator(S);
+let evaluate = makeEvaluator(S);
+/** Modus geändert? -> ab sofort mit neuen Regeln handeln (neuer Scan, neue Bewertung). */
+async function checkMode() {
+  const m2 = readMode(!NO_GIT);
+  if (m2 === mode) return false;
+  const old = S.mode_label;
+  mode = m2; S = settingsFor(S0, mode); bot.mode = mode; setRules();
+  evaluate = makeEvaluator(S); lastScan = 0;
+  log(`Modus gewechselt: ${old} → ${S.mode_label}`);
+  await tg.send(`🎚 <b>Test-Bot: Modus ${tg.esc(S.mode_label)}</b>\n${tg.esc(S0.modes?.[mode]?.info || '')}\nGilt ab sofort für neue Trades.`);
+  return true;
+}
+/** Warten, aber jede Minute auf Moduswechsel prüfen. */
+async function waitCycle(ms) {
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    await sleep(Math.min(60e3, until - Date.now()));
+    if (Date.now() < until - 5e3 && await checkMode()) return;
+  }
+}
 bot.status = 'läuft';
-log(`Test-Bot läuft (Lauf bis spätestens ${berlin(Math.min(t0 + BUDGET, Date.now() + (CLOSE - ny().m) * 60e3))} Uhr), ${universe.length} Aktien, Depot ${state.equity.toFixed(0)} ${state.currency}`);
+log(`Test-Bot läuft im Modus ${S.mode_label} (Lauf bis spätestens ${berlin(Math.min(t0 + BUDGET, Date.now() + (CLOSE - ny().m) * 60e3))} Uhr), ${universe.length} Aktien, Depot ${state.equity.toFixed(0)} ${state.currency}`);
 if (!bot.toldStart) {
   bot.toldStart = true;
-  await tg.send(`🤖 <b>Test-Bot startet den Handelstag</b>\nSpielgeld-Depot ${tg.f(state.equity, 0)} ${state.currency} · handelt bis Börsenschluss (${berlin(Date.now() + (CLOSE - ny().m) * 60e3)} Uhr) nach den Radar-Regeln.`);
+  await tg.send(`🤖 <b>Test-Bot startet den Handelstag</b> (Modus ${tg.esc(S.mode_label)})\nSpielgeld-Depot ${tg.f(state.equity, 0)} ${state.currency} · handelt bis Börsenschluss (${berlin(Date.now() + (CLOSE - ny().m) * 60e3)} Uhr) nach den Radar-Regeln.`);
 }
 save(true);
 let lastScan = bot.candidates.length && prevBot.lastScan ? prevBot.lastScan : 0, round = 0, closedDay = false;
@@ -82,6 +104,7 @@ while (true) {
   const now = Date.now(); ({ m } = ny(now));
   if (m >= CLOSE) break;
   if (now - t0 > BUDGET) { log('Laufzeit-Grenze von GitHub erreicht – der nächste Lauf übernimmt.'); bot.status = 'Übergabe'; save(true); process.exit(0); }
+  await checkMode();
   const before = snap();
   try {
     if (state.open.length) await settle(state, S, log, now);
@@ -109,7 +132,7 @@ while (true) {
   await notify(before);
   round++;
   save(round % 2 === 0); // ca. alle 10 min ins Repo
-  await sleep(Math.max(5000, Math.min(CYCLE, (CLOSE - ny().m) * 60e3 + 30e3)));
+  await waitCycle(Math.max(5000, Math.min(CYCLE, (CLOSE - ny().m) * 60e3 + 30e3)));
 }
 
 // ---------- 3) Börsenschluss: alles glattstellen, Tagesbilanz ----------
@@ -131,6 +154,6 @@ const pl = day.reduce((s, t) => s + t.pnl, 0), wins = day.filter((t) => t.pnl > 
 const avgR = day.length ? day.reduce((s, t) => s + t.r, 0) / day.length : 0;
 log(`Handelstag beendet: ${day.length} Trades, ${pl >= 0 ? '+' : ''}${pl.toFixed(0)} ${state.currency}`);
 save(true);
-if (!closedDay) await tg.send(`🏁 <b>Test-Bot: Handelstag beendet</b>\n${day.length} Trades · ${wins} Gewinner · Ø ${avgR >= 0 ? '+' : ''}${avgR.toFixed(2)} R · ${pl >= 0 ? '+' : ''}${tg.f(pl, 0)} ${state.currency}\n` +
+if (!closedDay) await tg.send(`🏁 <b>Test-Bot: Handelstag beendet</b> (Modus ${tg.esc(S.mode_label)})\n${day.length} Trades · ${wins} Gewinner · Ø ${avgR >= 0 ? '+' : ''}${avgR.toFixed(2)} R · ${pl >= 0 ? '+' : ''}${tg.f(pl, 0)} ${state.currency}\n` +
   `Depot ${tg.f(state.equity, 0)} ${state.currency} (insgesamt ${state.closed.length} Trades)` +
-  (day.length ? '\n' + day.map((t) => `${t.pnl >= 0 ? '✅' : '❌'} ${tg.esc(t.symbol)} ${t.side === 'long' ? 'L' : 'S'} ${t.leverage}x: ${t.r >= 0 ? '+' : ''}${t.r.toFixed(2)} R (${tg.esc(t.exit_reason)})`).join('\n') : ''));
+  (day.length ? '\n' + day.map((t) => `${t.pnl >= 0 ? '✅' : '❌'} ${tg.esc(t.symbol)} ${t.side === 'long' ? 'L' : 'S'} ${t.leverage}x [${tg.esc(S0.modes?.[t.mode]?.label || 'Safe')}]: ${t.r >= 0 ? '+' : ''}${t.r.toFixed(2)} R (${tg.esc(t.exit_reason)})`).join('\n') : ''));

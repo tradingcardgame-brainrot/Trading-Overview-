@@ -47,7 +47,7 @@ function showView(v) {
   document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('active', b.dataset.view === v));
   document.querySelectorAll('.view').forEach((s) => s.classList.toggle('active', s.id === 'view-' + v));
   if (v === 'scan') loadScan();
-  if (v === 'paper') { loadSession(); loadPaper(); }
+  if (v === 'paper') loadPaper();
   if (v === 'trades') renderTrades($('#tradesBox'), openFromTrades);
   if (v === 'settings') fillSettings();
   if (v === 'live') panels.forEach((p) => p.chart.draw());
@@ -388,84 +388,14 @@ async function repoFile(path) {
   if (!r.ok) return null;
   return r.json();
 }
-async function sessionRun() {
-  const r = await fetch(`https://api.github.com/repos/${S.repo}/actions/workflows/session.yml/runs?per_page=1`, { headers: ghHeaders() });
-  return (await r.json()).workflow_runs?.[0] || null;
-}
-async function startSession(hours, capital, out) {
-  if (!S.ghToken || !S.repo) { out.innerHTML = '<span class="y">Erst den GitHub-Schlüssel in ⚙︎ → GitHub eintragen.</span>'; return; }
-  out.textContent = 'Starte …';
-  const r = await fetch(`https://api.github.com/repos/${S.repo}/actions/workflows/session.yml/dispatches`, { method: 'POST', headers: ghHeaders(),
-    body: JSON.stringify({ ref: 'main', inputs: { hours: String(hours), capital: String(capital) } }) });
-  if (r.status === 204) { out.innerHTML = '<span class="g">Session gestartet ✓ – erste Werte in ca. 5–10 Minuten. Du kannst die App schließen, sie läuft auf GitHub weiter.</span>'; SAVE('tr_session_started', Date.now()); }
-  else { const js = await r.json().catch(() => ({})); out.innerHTML = `<span class="r">Fehler ${r.status}: ${esc(js.message || '')}${r.status === 403 || r.status === 401 ? ' – Schlüssel braucht „Actions: Read and write“' : ''}</span>`; }
-}
-async function stopSession(out) {
-  try {
-    const run = await sessionRun();
-    if (!run || run.status === 'completed') { out.textContent = 'Keine laufende Session gefunden.'; return; }
-    const r = await fetch(`https://api.github.com/repos/${S.repo}/actions/runs/${run.id}/cancel`, { method: 'POST', headers: ghHeaders() });
-    out.innerHTML = r.status === 202 ? '<span class="y">Session wird gestoppt. Der letzte gespeicherte Stand bleibt sichtbar.</span>' : `<span class="r">Stoppen fehlgeschlagen (${r.status})</span>`;
-  } catch (e) { out.textContent = e.message; }
-}
-let sessTimer = null;
-async function loadSession() {
-  const box = $('#sessionBox');
-  clearTimeout(sessTimer);
-  let st = null, hist = [], run = null;
-  try { st = await repoFile('site/data/session.json'); } catch {}
-  try { hist = (await repoFile('site/data/sessions.json')) || []; } catch {}
-  try { if (S.ghToken && S.repo) run = await sessionRun(); } catch {}
-  const running = run && run.status !== 'completed';
-  const justStarted = Date.now() - LS('tr_session_started', 0) < 12 * 60e3;
-  const cur = st?.currency || 'RT';
-  const c = (x) => (x > 0 ? 'g' : x < 0 ? 'r' : 'y');
-  let live = '';
-  if (st) {
-    const pl = st.equity - st.start_capital, closed = st.closed || [], wins = closed.filter((t) => t.pnl > 0).length;
-    const stale = st.status === 'läuft' && !running && Date.now() - st.updated > 20 * 60e3;
-    const label = st.status === 'beendet' ? 'beendet' : stale ? 'gestoppt' : 'läuft';
-    live = `<div class="kv">Letzte Session: <b>${label}</b> · Start ${new Date(st.started).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} · ${st.hours} h
-      ${label === 'läuft' ? `· endet ${new Date(st.endsAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}` : ''} · Stand ${new Date(st.updated).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</div>
-      <div class="stats" style="margin-top:8px">
-        <div class="stat"><div class="k">Kontostand</div><div class="v ${c(pl)}">${fmt(st.equity, 0)} ${cur}</div><div class="k">Start ${fmt(st.start_capital, 0)}</div></div>
-        <div class="stat"><div class="k">Gewinn/Verlust</div><div class="v ${c(pl)}">${pl >= 0 ? '+' : ''}${fmt(pl, 0)} (${((pl / st.start_capital) * 100).toFixed(2)} %)</div></div>
-        <div class="stat"><div class="k">Trades</div><div class="v">${closed.length}</div><div class="k">offen ${(st.open || []).length} · Gewinner ${wins}</div></div>
-      </div>
-      <canvas id="sessCurve" style="width:100%;height:140px;margin-top:8px"></canvas>
-      ${(st.open || []).length ? `<div class="tablewrap"><table><tr><th>Offen</th><th>Einstieg</th><th>Stop</th><th>Ziel</th><th>Einsatz</th></tr>${st.open.map((t) => `<tr><td><b>${esc(t.symbol)}</b> ${t.side === 'long' ? 'L' : 'S'} ${t.leverage}x</td><td>${fmt(t.entry)}</td><td class="r">${fmt(t.stop)}</td><td class="g">${fmt(t.target)}</td><td>${fmt(t.amount, 0)}</td></tr>`).join('')}</table></div>` : ''}
-      ${closed.length ? `<div class="tablewrap"><table><tr><th>Geschlossen</th><th>Ausstieg</th><th>R</th><th>${cur}</th></tr>${closed.slice().reverse().map((t) => `<tr><td><b>${esc(t.symbol)}</b> ${t.side === 'long' ? 'L' : 'S'} ${t.leverage}x</td><td>${esc(t.exit_reason)}</td><td class="${c(t.r)}">${t.r >= 0 ? '+' : ''}${t.r.toFixed(2)}</td><td class="${c(t.pnl)}">${t.pnl >= 0 ? '+' : ''}${fmt(t.pnl, 0)}</td></tr>`).join('')}</table></div>` : ''}
-      <details><summary>Protokoll</summary><pre class="small" style="white-space:pre-wrap">${esc((st.log || []).slice(-25).join('\n'))}</pre></details>`;
-  }
-  const histRows = hist.slice().reverse().slice(0, 10).map((h) => { const p = h.end_equity - h.start_capital;
-    return `<tr><td>${new Date(h.started).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</td><td>${h.hours} h</td><td>${h.trades}</td><td class="${c(p)}">${p >= 0 ? '+' : ''}${((p / h.start_capital) * 100).toFixed(2)} %</td></tr>`; }).join('');
-  box.innerHTML = `<div class="card"><h2>Spielgeld-Session</h2>
-    <p class="muted small">Handelt für die gewählte Zeit automatisch mit Spielgeld nach den Radar-Signalen (nur grüne Signale, Regeln wie im Depot). Läuft auf GitHub weiter, auch wenn dein Handy gesperrt ist. Werte aktualisieren sich etwa alle 10 Minuten.</p>
-    ${running || justStarted ? `<p><span class="badge live">läuft</span> ${run ? `seit ${new Date(run.created_at).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}` : ''}</p>
-      <div class="row-btns"><button id="sessStop">Session stoppen</button><button id="sessReload">Aktualisieren</button></div>`
-    : `<div class="form"><label>Dauer<select id="sessHours">${[1, 2, 3, 4, 5].map((h) => `<option value="${h}" ${h === 3 ? 'selected' : ''}>${h} Stunde${h > 1 ? 'n' : ''}</option>`).join('')}</select></label>
-      <label>Startkapital ${cur}<input id="sessCap" type="number" step="500" value="10000" inputmode="decimal"></label></div>
-      <div class="row-btns"><button id="sessStart" class="primary">▶ Session starten</button></div>`}
-    <div id="sessOut" class="small" style="margin-top:6px"></div>
-    <p class="muted small">Tipp: US-Börse ca. 15:30–22:00 Uhr deutscher Zeit. Außerhalb findet die Session keine Kandidaten.</p>
-    ${live}
-    ${histRows ? `<h3>Frühere Sessions</h3><div class="tablewrap"><table><tr><th>Start</th><th>Dauer</th><th>Trades</th><th>Ergebnis</th></tr>${histRows}</table></div>` : ''}</div>`;
-  const out = $('#sessOut');
-  $('#sessStart')?.addEventListener('click', () => startSession(+$('#sessHours').value, +$('#sessCap').value || 10000, out).then(() => setTimeout(loadSession, 4000)));
-  $('#sessStop')?.addEventListener('click', () => stopSession(out));
-  $('#sessReload')?.addEventListener('click', loadSession);
-  if (st && $('#sessCurve')) drawCurve($('#sessCurve'), (st.curve || []).slice(1), st.start_capital);
-  if (!S.ghToken) out.innerHTML = '<span class="y">Zum Starten einmalig den GitHub-Schlüssel in ⚙︎ → GitHub eintragen.</span>';
-  if ($('#view-paper').classList.contains('active') && (running || justStarted)) sessTimer = setTimeout(loadSession, 60e3);
-}
-
 // ---------- Spielgeld-Depot ----------
 async function loadPaper() {
   const box = $('#paperBox');
   try {
     let P = await repoFile('site/data/paper.json').catch(() => null); // frisch aus dem Repo (Bot schreibt alle ~10 min)
     if (!P) { const r = await fetch(`data/paper.json?t=${Date.now()}`); if (!r.ok) throw new Error('noch keine Trades'); P = await r.json(); }
-    const bot = await repoFile('site/data/bot.json').catch(() => null);
+    const [bot, modeFile, cfgAll] = await Promise.all([repoFile('site/data/bot.json').catch(() => null), repoFile('config/mode.json').catch(() => null), repoFile('config/settings.json').catch(() => null)]);
+    const modeNow = modeFile?.mode || 'safe';
     const eq = P.equity, start = P.start_capital, pl = eq - start;
     const closed = P.closed || [], wins = closed.filter((t) => t.pnl > 0).length;
     const avgR = closed.length ? closed.reduce((s, t) => s + t.r, 0) / closed.length : 0;
@@ -474,11 +404,12 @@ async function loadPaper() {
     const cur = P.currency || 'RT';
     const openRows = (P.open || []).map((t) => `<tr><td><b>${esc(t.symbol)}</b> ${t.side === 'long' ? 'LONG' : 'SHORT'} ${t.leverage}x</td><td>${new Date(t.opened).toLocaleString('de-DE')}</td>
       <td>${fmt(t.entry)}</td><td class="r">${fmt(t.stop)}</td><td class="g">${fmt(t.target)}</td><td>${fmt(t.amount, 0)} ${cur}</td></tr>`).join('');
-    const closedRows = closed.slice(-60).reverse().map((t) => `<tr><td><b>${esc(t.symbol)}</b> ${t.side === 'long' ? 'L' : 'S'} ${t.leverage}x</td>
+    const mTag = { safe: ['S', 'g'], moderat: ['M', 'y'], risiko: ['H', 'r'] };
+    const closedRows = closed.slice(-60).reverse().map((t) => `<tr><td><b>${esc(t.symbol)}</b> ${t.side === 'long' ? 'L' : 'S'} ${t.leverage}x <span class="${(mTag[t.mode || 'safe'] || mTag.safe)[1]} small" title="Modus">${(mTag[t.mode || 'safe'] || mTag.safe)[0]}</span></td>
       <td>${new Date(t.opened).toLocaleDateString('de-DE')}</td><td>${esc(t.exit_reason)}</td>
       <td class="${c(t.r)}">${t.r >= 0 ? '+' : ''}${t.r.toFixed(2)} R</td><td class="${c(t.pnl)}">${t.pnl >= 0 ? '+' : ''}${fmt(t.pnl, 0)} ${cur}</td></tr>`).join('');
     const spreadEdit = ghLink('edit/main/config/settings.json');
-    box.innerHTML = `${botCard(bot, P)}<div class="card"><h2>Spielgeld-Depot <span class="muted small">(${esc(cur)} – ausgedachte Währung)</span></h2>
+    box.innerHTML = `${botCard(bot, P, modeNow, cfgAll?.modes)}<div class="card"><h2>Spielgeld-Depot <span class="muted small">(${esc(cur)} – ausgedachte Währung)</span></h2>
       <div class="stats">
         <div class="stat"><div class="k">Kontostand</div><div class="v ${c(pl)}">${fmt(eq, 0)} ${cur}</div><div class="k">Start ${fmt(start, 0)}</div></div>
         <div class="stat"><div class="k">Gewinn/Verlust</div><div class="v ${c(pl)}">${pl >= 0 ? '+' : ''}${fmt(pl, 0)} (${((pl / start) * 100).toFixed(1)} %)</div></div>
@@ -493,44 +424,53 @@ async function loadPaper() {
       <div class="card"><h2>Offene Positionen</h2><div class="tablewrap"><table><tr><th>Position</th><th>Eröffnet</th><th>Einstieg</th><th>Stop</th><th>Ziel</th><th>Einsatz</th></tr>${openRows || '<tr><td colspan=6 class="muted">keine</td></tr>'}</table></div></div>
       <div class="card"><h2>Abgeschlossene Trades</h2><div class="tablewrap"><table><tr><th>Position</th><th>Datum</th><th>Ausstieg</th><th>R</th><th>Ergebnis</th></tr>${closedRows || '<tr><td colspan=5 class="muted">noch keine</td></tr>'}</table></div></div>`;
     drawCurve($('#eqCurve'), P.curve || [], start);
-    bindBot(box);
+    bindBot(box, modeNow);
   } catch (e) {
     box.innerHTML = `<div class="card"><h2>Spielgeld-Depot</h2><p>${esc(e.message)}. Das Depot wird automatisch vom Scanner (GitHub Actions) geführt.</p></div>`;
   }
 }
-// ---------- Dauer-Test-Bot (daybot.yml) ----------
-function botCard(bot, P) {
-  const nyDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date());
+// ---------- Dauer-Test-Bot (daybot.yml) + Modi (mode.yml) ----------
+const nyDayOf = (ms) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(ms));
+function botCard(bot, P, modeNow, cfgModes) {
+  const nyDay = nyDayOf(Date.now());
   const fresh = bot && Date.now() - bot.updated < 25 * 60e3;
-  const st = !bot ? 'noch nie gelaufen' : bot.day !== nyDay ? 'wartet auf den nächsten Handelstag' : fresh && bot.status === 'läuft' ? 'läuft' : fresh && bot.status === 'wartet' ? 'wartet auf Börsenöffnung' : bot.status === 'Übergabe' ? 'Übergabe an zweiten Lauf' : bot.status === 'beendet' ? 'Handelstag beendet' : 'gestoppt';
-  const live = st === 'läuft' || st === 'wartet auf Börsenöffnung' || st === 'Übergabe an zweiten Lauf';
-  const dayTrades = (P.closed || []).filter((t) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(t.opened)) === nyDay);
-  const pl = dayTrades.reduce((a, t) => a + t.pnl, 0), c = pl > 0 ? 'g' : pl < 0 ? 'r' : 'y';
+  const st = !bot ? 'noch nie gelaufen' : bot.day !== nyDay ? 'wartet auf den nächsten Handelstag' : fresh && bot.status === 'läuft' ? 'läuft' : fresh && bot.status === 'wartet' ? 'wartet auf Börsenöffnung' : bot.status === 'Übergabe' ? 'Übergabe an zweiten Lauf' : bot.status === 'beendet' ? 'Handelstag beendet' : 'pausiert';
+  const live = ['läuft', 'wartet auf Börsenöffnung', 'Übergabe an zweiten Lauf'].includes(st);
+  const dayTrades = (P.closed || []).filter((t) => nyDayOf(t.opened) === nyDay);
+  const pl = dayTrades.reduce((a, t) => a + t.pnl, 0), c = (x) => (x > 0 ? 'g' : x < 0 ? 'r' : 'y');
+  const modes = cfgModes || { safe: { label: 'Safe (Standard)' }, moderat: { label: 'Leicht riskant' }, risiko: { label: 'High Risk' } };
+  const cur = modeNow || 'safe';
+  const btn = (k) => `<button data-mode="${k}" class="${k === cur ? 'on ' + (k === 'safe' ? 'g' : k === 'moderat' ? 'y' : 'r') : ''}">${esc(modes[k]?.label || k)}</button>`;
+  const by = {}; for (const t of P.closed || []) (by[t.mode || 'safe'] ||= []).push(t);
+  const stats = Object.keys(modes).filter((k) => by[k]).map((k) => { const a = by[k], r = a.reduce((s, t) => s + t.r, 0) / a.length, sum = a.reduce((s, t) => s + t.pnl, 0);
+    return `<tr><td>${esc(modes[k].label)}</td><td>${a.length}</td><td>${Math.round((a.filter((t) => t.pnl > 0).length / a.length) * 100)} %</td><td class="${c(r)}">${r >= 0 ? '+' : ''}${r.toFixed(2)} R</td><td class="${c(sum)}">${sum >= 0 ? '+' : ''}${fmt(sum, 0)}</td></tr>`; }).join('');
+  const m = modes[cur] || {};
   return `<div class="card"><h2>🤖 Dauer-Test-Bot <span class="badge ${live ? 'live' : 'delayed'}">${esc(st)}</span></h2>
-    <p class="muted small">Handelt jeden US-Börsentag automatisch von 15:30 bis 22:00 Uhr mit dem Spielgeld-Depot unten (Start und Übergabe laufen von selbst über GitHub). Telegram meldet jeden Trade und die Tagesbilanz.</p>
-    ${bot ? `<div class="kv">Heute: <b>${dayTrades.length}</b> abgeschlossene Trades · <b class="${c}">${pl >= 0 ? '+' : ''}${fmt(pl, 0)} ${esc(P.currency || 'RT')}</b> · offen ${(P.open || []).length}${bot.regime ? ` · ${esc(bot.regime.label)}` : ''} · Stand ${new Date(bot.updated).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</div>
-      ${bot.candidates?.length ? `<div class="muted small">Kandidaten: ${bot.candidates.map((x) => esc(x.symbol)).join(', ')}</div>` : ''}
-      <details><summary class="small">Protokoll</summary><pre class="small" style="white-space:pre-wrap">${esc((bot.log || []).slice(-30).join('\n'))}</pre></details>` : ''}
-    <div class="row-btns">${live ? '<button id="botStop">Bot heute stoppen</button>' : '<button id="botStart">Bot jetzt starten</button>'}<button id="botReload">Aktualisieren</button></div>
-    <div id="botOut" class="small" style="margin-top:6px"></div></div>`;
+    <p class="muted small">Handelt jeden US-Börsentag automatisch von 15:30 bis 22:00 Uhr mit dem Spielgeld-Depot unten. Telegram meldet jeden Trade und die Tagesbilanz.</p>
+    <div class="seg modes">${Object.keys(modes).map(btn).join('')}</div>
+    <p class="small">${esc(m.info || '')}${m.risk_per_trade_pct ? ` <span class="muted">(Score ≥ ${m.paper_min_score}, Risiko ${m.risk_per_trade_pct} %, max. ${m.max_trades_day} Trades/Tag, Pause ab −${m.day_loss_limit_pct} %)</span>` : ''}</p>
+    <div id="modeOut" class="small"></div>
+    ${bot ? `<div class="kv">Heute: <b>${dayTrades.length}</b> abgeschlossene Trades · <b class="${c(pl)}">${pl >= 0 ? '+' : ''}${fmt(pl, 0)} ${esc(P.currency || 'RT')}</b> · offen ${(P.open || []).length}${bot.regime ? ` · ${esc(bot.regime.label)}` : ''} · Stand ${new Date(bot.updated).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</div>
+      ${bot.candidates?.length ? `<div class="muted small">Kandidaten: ${bot.candidates.map((x) => esc(x.symbol)).join(', ')}</div>` : ''}` : ''}
+    ${stats ? `<h3>Ergebnis je Modus (gesamt)</h3><div class="tablewrap"><table><tr><th>Modus</th><th>Trades</th><th>Treffer</th><th>Ø</th><th>Summe</th></tr>${stats}</table></div>` : ''}
+    ${bot ? `<details><summary class="small">Protokoll</summary><pre class="small" style="white-space:pre-wrap">${esc((bot.log || []).slice(-30).join('\n'))}</pre></details>` : ''}
+    <div class="row-btns"><button id="botReload">Aktualisieren</button></div></div>`;
 }
-function bindBot(box) {
-  const out = box.querySelector('#botOut'); if (!out) return;
+function bindBot(box, modeNow) {
   box.querySelector('#botReload')?.addEventListener('click', loadPaper);
-  box.querySelector('#botStart')?.addEventListener('click', async () => {
+  const out = box.querySelector('#modeOut');
+  box.querySelectorAll('[data-mode]').forEach((b) => (b.onclick = async () => {
+    const k = b.dataset.mode;
+    if (k === modeNow) { out.textContent = 'Dieser Modus ist schon aktiv.'; return; }
     if (!S.ghToken || !S.repo) { out.innerHTML = '<span class="y">Erst den GitHub-Schlüssel in ⚙︎ eintragen.</span>'; return; }
-    const st = await dispatch('daybot.yml', {}).catch(() => 0);
-    out.innerHTML = st === 204 ? '<span class="g">Gestartet ✓ – außerhalb 15:30–22:00 Uhr wartet bzw. beendet er sich von selbst.</span>' : `<span class="r">Fehler ${st}</span>`;
-  });
-  box.querySelector('#botStop')?.addEventListener('click', async () => {
-    if (!S.ghToken || !S.repo) { out.innerHTML = '<span class="y">Erst den GitHub-Schlüssel in ⚙︎ eintragen.</span>'; return; }
-    try {
-      const js = await (await fetch(`https://api.github.com/repos/${S.repo}/actions/workflows/daybot.yml/runs?per_page=5`, { headers: ghHeaders() })).json();
-      let n = 0;
-      for (const r of js.workflow_runs || []) if (r.status !== 'completed') { await fetch(`https://api.github.com/repos/${S.repo}/actions/runs/${r.id}/cancel`, { method: 'POST', headers: ghHeaders() }); n++; }
-      out.innerHTML = n ? '<span class="y">Gestoppt. Offene Spielgeld-Trades werden beim nächsten Lauf/der Abrechnung um 22:20 Uhr geschlossen. Morgen startet er automatisch wieder.</span>' : 'Kein laufender Bot gefunden.';
-    } catch (e) { out.textContent = e.message; }
-  });
+    if (k === 'risiko' && !confirm('High Risk: mehr und riskantere Spielgeld-Trades (2,5 % Risiko, auch gegen den Markt und an Zahlen-Tagen). Umschalten?')) return;
+    out.textContent = 'Schalte um …';
+    const st = await dispatch('mode.yml', { mode: k }).catch(() => 0);
+    if (st !== 204) { out.innerHTML = `<span class="r">Fehler ${st}${st === 404 ? ' – Workflow noch nicht da, Seite in 1 min neu laden' : ''}</span>`; return; }
+    box.querySelectorAll('[data-mode]').forEach((x) => (x.className = x.dataset.mode === k ? 'on y' : ''));
+    out.innerHTML = '<span class="g">Wird übernommen ✓ – der laufende Bot handelt in ca. 1–2 Minuten nach dem neuen Modus (außerhalb der Börsenzeit ab dem nächsten Handelstag).</span>';
+    setTimeout(loadPaper, 90e3);
+  }));
 }
 function drawCurve(cv, pts, start) {
   const dpr = devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;

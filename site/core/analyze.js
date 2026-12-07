@@ -22,7 +22,7 @@ export function analyze(bars, daily, cfg, cal, built = null) {
   const { ind } = b, t = ind.n - 1;
   const lv = b.eng.at(t);
   const price = ind.c[t], atr = ind.atr[t], rawScore = b.score[t];
-  const rg = applyRegime(rawScore, cfg.regime), score = rg.score;
+  const rg = applyRegime(rawScore, cfg.regime, cfg.regimeDamp ?? undefined), score = rg.score;
   const direction = score >= cfg.signalMinScore ? 1 : score <= -cfg.signalMinScore ? -1 : 0;
   const D = direction || (score >= 0 ? 1 : -1);
   const side = D > 0 ? 'long' : 'short';

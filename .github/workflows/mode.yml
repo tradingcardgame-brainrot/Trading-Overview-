@@ -1,0 +1,37 @@
+name: Test-Bot Modus
+
+# Von der App aus: setzt den Modus des Dauer-Test-Bots (config/mode.json).
+# Der laufende Bot prüft jede Minute und handelt ab dann nach den neuen Regeln.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'safe = Standard, moderat = leicht riskant, risiko = High Risk'
+        type: choice
+        options: [safe, moderat, risiko]
+        default: safe
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bot-mode
+  cancel-in-progress: false
+
+jobs:
+  set:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Modus speichern
+        run: |
+          git config user.name "trade-radar-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          echo "{\"mode\":\"${{ inputs.mode }}\",\"changed\":$(date +%s)000}" > config/mode.json
+          git add config/mode.json
+          git commit -m "Test-Bot Modus: ${{ inputs.mode }}" || exit 0
+          for i in 1 2 3 4 5; do
+            git pull --rebase --autostash -q && git push -q && break
+            sleep $((i*3))
+          done

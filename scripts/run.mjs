@@ -39,6 +39,12 @@ if (mode === 'report') { // Wochenbericht per Telegram (freitags nach US-Börsen
   if (tg.enabled) await tg.send(msg);
   process.exit(0);
 }
+function modeLines(cl) {
+  const by = {}; for (const t of cl) (by[t.mode || 'safe'] ||= []).push(t);
+  const keys = Object.keys(by); if (keys.length < 2 && (keys[0] || 'safe') === 'safe') return '';
+  return 'Nach Modus:\n' + keys.map((k) => { const a = by[k], r = a.reduce((s, t) => s + t.r, 0) / a.length;
+    return `• ${tg.esc(S.modes?.[k]?.label || k)}: ${a.length} Trades · Ø ${r >= 0 ? '+' : ''}${r.toFixed(2)} R · ${Math.round((a.filter((t) => t.pnl > 0).length / a.length) * 100)} % Treffer`; }).join('\n') + '\n';
+}
 export function weeklyReport(P, sessions, scans, now = Date.now()) {
   const since = now - 7 * 864e5, cur = P?.currency || 'RT';
   const cl = (P?.closed || []).filter((t) => (t.closed || t.opened) >= since);
@@ -57,6 +63,7 @@ export function weeklyReport(P, sessions, scans, now = Date.now()) {
     `Kontostand ${tg.f(P?.equity ?? 0, 0)} ${cur} (Start ${tg.f(P?.start_capital ?? 0, 0)})\n` +
     (n ? `Ausstiege: ${Object.entries(reasons).map(([k, v]) => `${tg.esc(k)} ${v}`).join(', ')}\n` : '') +
     (n ? `Bester: ${line(sorted[0])}\nSchlechtester: ${line(sorted[n - 1])}\n` : '') +
+    modeLines(cl) +
     `\n<b>Sessions</b>: ${ss.length}${ss.length ? ' · Ergebnis ' + ss.map((x) => `${(((x.end_equity - x.start_capital) / x.start_capital) * 100).toFixed(1)} %`).join(', ') : ''}\n` +
     `<b>Scans</b>: ${sc.length}${topSyms ? ' · am häufigsten oben: ' + topSyms : ''}\n\n${verdict}\n` +
     `<i>Deine echten Trades aus der App stehen nur im Journal auf dem Handy (nicht auf GitHub).</i>${SITE ? '\n' + SITE : ''}`;

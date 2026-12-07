@@ -12,7 +12,7 @@ import { earningsCalendar } from './finnhub.mjs';
 
 export function cfgFrom(S, fund = 0, extra = {}) {
   const feePct = (200 * (S.fee_eur ?? 1)) / (S.typical_amount_eur || 500); // Order-Gebühr Kauf+Verkauf in % des Einsatzes
-  return { ...DEFAULT_CFG, spreadPct: S.spread_pct, leverage: S.leverage, maxLeverage: S.max_leverage, fundScore: fund, feePct, ...extra };
+  return { ...DEFAULT_CFG, spreadPct: S.spread_pct, leverage: S.leverage, maxLeverage: S.max_leverage, fundScore: fund, feePct, regimeDamp: S.regime_damp, ...extra };
 }
 /** Marktlage (SPY + QQQ) – auch von der Session genutzt. */
 export async function getRegime(log = console.log) {
@@ -112,7 +112,7 @@ export async function scan(universe, S, log = console.log) {
       _bars: bars, _daily: d?.bars,
     };
   });
-  const good = s2.filter((x) => x && !x.error && x.direction && x.plan.rr >= 1.2 && x.bestLev);
+  const good = s2.filter((x) => x && !x.error && x.direction && x.plan.rr >= (S.scan_min_rr ?? 1.2) && x.bestLev);
   const top = good.sort((a, b) => b.rank - a.rank).slice(0, S.top_n || 10);
   log(`Stufe 2: ${passed.length} im Detail, Top ${top.length}: ${top.map((x) => x.symbol).join(', ')} (${((Date.now() - t0) / 1000).toFixed(0)} s)`);
   const rejects = {};
