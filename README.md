@@ -8,7 +8,7 @@ Läuft komplett ohne KI und ohne Tokens.
 
 ## Einrichtung (einmalig)
 
-1. **Öffentliches** GitHub-Repo anlegen, (hier: `tradingcardgame-brainrot/Trading-Overview-`).
+1. **Öffentliches** GitHub-Repo anlegen (hier: `tradingcardgame-brainrot/Trading-Overview-`).
    (GitHub Pages ist im kostenlosen Plan nur für öffentliche Repos verfügbar. API-Keys landen nie im Repo.)
 2. Repo → **Settings → Pages → Source: „GitHub Actions“**.
 3. Repo → **Settings → Actions → General → Workflow permissions: „Read and write permissions“** → Save.
