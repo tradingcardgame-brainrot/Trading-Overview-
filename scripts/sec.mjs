@@ -11,7 +11,7 @@ const UA = process.env.SEC_USER_AGENT || `TradeRadar ${owner}@users.noreply.gith
 const MAX_AGE = 30 * 864e5;
 
 async function get(url) {
-  const r = await fetch(url, { headers: { 'User-Agent': UA, 'Accept-Encoding': 'gzip, deflate', Host: new URL(url).host }, signal: AbortSignal.timeout(30000) });
+  const r = await fetch(url, { headers: { 'User-Agent': UA, 'Accept-Encoding': 'gzip, deflate' }, signal: AbortSignal.timeout(30000) });
   if (!r.ok) throw Object.assign(new Error(`SEC HTTP ${r.status}`), { status: r.status });
   return r.json();
 }
