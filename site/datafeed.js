@@ -38,7 +38,7 @@ function parseTD(js) {
   return b;
 }
 
-function usRegular(ms) {
+export function usRegular(ms) {
   const p = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: 'numeric', weekday: 'short', hour12: false }).formatToParts(new Date(ms));
   const g = (k) => p.find((x) => x.type === k)?.value;
   const wd = g('weekday'), mins = (+g('hour') % 24) * 60 + +g('minute');
@@ -93,6 +93,8 @@ export class DataFeed {
   get(sym) { return this.store.get(sym); }
 
   // ---- Live: Finnhub-WebSocket, sonst Polling über Twelve Data ----
+  /** Verbindung direkt beim Start aufbauen (auch ohne offenen Chart). */
+  connect() { const S = this.S(); if (S.fhKey && !S.demo && (!this.ws || this.ws.readyState > 1)) this._openWs(S.fhKey); }
   _syncLive() {
     const S = this.S();
     const want = new Set([...this.store.entries()].filter(([s, e]) => e.source === 'live' || e.source === 'twelvedata').map(([s]) => s));
@@ -108,11 +110,19 @@ export class DataFeed {
   }
   _openWs(key) {
     this.ws = new WebSocket(`wss://ws.finnhub.io?token=${key}`);
-    this.ws.onopen = () => { this.onStatus('Finnhub verbunden – Echtzeit aktiv', 'ok'); for (const s of this.wsSyms) this.ws.send(JSON.stringify({ type: 'subscribe', symbol: s })); };
-    this.ws.onclose = () => { this.onStatus('Finnhub getrennt – neuer Versuch in 5 s', 'warn'); setTimeout(() => { if (this.wsSyms.size) this._openWs(key); }, 5000); };
-    this.ws.onerror = () => this.onStatus('Finnhub-Fehler (Key prüfen)', 'bad');
+    this.ws.onopen = () => {
+      this._fails = 0;
+      this.onStatus(usRegular(Date.now()) ? 'Finnhub verbunden – Echtzeit aktiv' : 'Finnhub verbunden ✓ – US-Börse gerade geschlossen, Live-Kurse ca. 15:30–22:00 Uhr', 'ok'); for (const s of this.wsSyms) this.ws.send(JSON.stringify({ type: 'subscribe', symbol: s })); };
+    this.ws.onclose = (e) => {
+      if (this._badKey) return;
+      this._fails = (this._fails || 0) + 1;
+      if (this._fails >= 3) { this.onStatus('Finnhub verbindet nicht (3 Versuche) – Key in ⚙︎ prüfen', 'bad'); return; }
+      this.onStatus('Finnhub getrennt – neuer Versuch in 5 s', 'warn'); setTimeout(() => this._openWs(key), 5000);
+    };
+    this.ws.onerror = () => this.onStatus('Finnhub-Verbindung fehlgeschlagen – Key in ⚙︎ prüfen', 'bad');
     this.ws.onmessage = (m) => {
       const js = JSON.parse(m.data);
+      if (js.type === 'error') { this._badKey = true; this.onStatus('Finnhub: ' + (js.msg || 'Fehler') + ' – Key in ⚙︎ prüfen', 'bad'); return; }
       if (js.type !== 'trade') return;
       for (const tr of js.data) this.tick(tr.s, tr.p, tr.t, tr.v || 0);
     };

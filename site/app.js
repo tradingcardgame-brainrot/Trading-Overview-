@@ -320,6 +320,7 @@ $('#sSave').onclick = () => {
   renderFavs();
   if (!S.tdKey && !S.demo) status('Keine API-Keys: Einstellungen öffnen oder Demo-Modus aktivieren', 'warn');
   else status(S.demo ? 'Demo-Modus – simulierte Kurse' : S.fhKey ? 'Verbinde mit Finnhub …' : `Twelve Data – Aktualisierung alle ${S.pollMin} min (kein Finnhub-Key)`);
+  feed.connect();
   for (const s of gridSyms.slice(0, MAX)) createPanel(s);
   layout();
   setInterval(() => panels.forEach((p, s) => p.dirty && compute(s)), 2000);
