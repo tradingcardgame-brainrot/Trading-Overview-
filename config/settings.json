@@ -28,5 +28,5 @@
 
   "universe_sources": ["sp500", "nasdaq100", "dax", "mdax"],
   "extra_symbols": [],
-  "snapshot_symbols": ["SAP.DE", "RHM.DE", "SIE.DE"]
+  "snapshot_symbols": []
 }
