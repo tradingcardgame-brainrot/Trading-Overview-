@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import { execSync } from 'node:child_process';
 import { refreshUniverse } from './universe.mjs';
 import { scan, getRegime } from './scan.mjs';
-import { newState, settle, openTrades, rulesText, settleAt } from './paper.mjs';
+import { newState, settle, openTrades, rulesText, settleAt, whyNot } from './paper.mjs';
 import { chart } from './yahoo.mjs';
 import { makeEvaluator } from './candidates.mjs';
 import { tradeEventsText } from './events.mjs';
@@ -126,7 +126,14 @@ while (true) {
       for (const c of bot.candidates) { try { const e = await evaluate(c, regime); if (e) evals.push(e); } catch (e) { log(`${c.symbol}: ${e.message}`); } }
       const n0 = state.open.length;
       openTrades(state, evals.sort((a, b) => Math.abs(b.score) - Math.abs(a.score)), S, log, now);
-      if (state.open.length === n0 && round % 6 === 0) log(`${evals.length} Kandidaten geprüft – kein grünes Signal`);
+      const openSyms = new Set(state.open.map((t) => t.symbol));
+      bot.evals = evals.map((x) => ({ symbol: x.symbol, score: Math.round(x.score), avgR: x.calibration.avgR, n: x.calibration.n, rr: x.plan.rr,
+        lev: x.bestLev, why: openSyms.has(x.symbol) ? 'offen' : whyNot(x, S) || 'erfüllt – Limit/Kapital' }));
+      bot.evalsAt = now;
+      if (state.open.length === n0 && (round % 3 === 0 || lastScan === now)) {
+        const counts = {}; for (const e of bot.evals) { const k = e.why.split(' (')[0].replace(/[+−-]?\d+(\.\d+)?/g, '#'); counts[k] = (counts[k] || 0) + 1; }
+        log(`${evals.length} Kandidaten geprüft – nichts erfüllt. Gründe: ${Object.entries(counts).map(([k, v]) => `${v}× ${k}`).join(', ')}`);
+      }
     }
   } catch (e) { log('Fehler in Runde: ' + e.message); }
   await notify(before);

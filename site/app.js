@@ -451,7 +451,9 @@ function botCard(bot, P, modeNow, cfgModes) {
     <p class="small">${esc(m.info || '')}${m.risk_per_trade_pct ? ` <span class="muted">(Score ≥ ${m.paper_min_score}, Risiko ${m.risk_per_trade_pct} %, max. ${m.max_trades_day} Trades/Tag, Pause ab −${m.day_loss_limit_pct} %)</span>` : ''}</p>
     <div id="modeOut" class="small"></div>
     ${bot ? `<div class="kv">Heute: <b>${dayTrades.length}</b> abgeschlossene Trades · <b class="${c(pl)}">${pl >= 0 ? '+' : ''}${fmt(pl, 0)} ${esc(P.currency || 'RT')}</b> · offen ${(P.open || []).length}${bot.regime ? ` · ${esc(bot.regime.label)}` : ''} · Stand ${new Date(bot.updated).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</div>
-      ${bot.candidates?.length ? `<div class="muted small">Kandidaten: ${bot.candidates.map((x) => esc(x.symbol)).join(', ')}</div>` : ''}` : ''}
+      ${bot.evals?.length ? `<details ${live ? 'open' : ''}><summary class="small">Kandidaten & warum (nicht) gehandelt – Stand ${new Date(bot.evalsAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</summary><div class="tablewrap"><table><tr><th>Aktie</th><th>Score</th><th>hist. Ø</th><th>n</th><th>Grund</th></tr>${bot.evals.map((e) =>
+        `<tr><td><b>${esc(e.symbol)}</b></td><td>${e.score > 0 ? '+' : ''}${e.score}</td><td class="${c(e.avgR ?? 0)}">${e.avgR != null ? (e.avgR >= 0 ? '+' : '') + e.avgR.toFixed(2) + ' R' : '–'}</td><td>${e.n ?? 0}</td><td class="small ${e.why === 'offen' ? 'g' : 'muted'}">${esc(e.why)}</td></tr>`).join('')}</table></div></details>`
+        : bot.candidates?.length ? `<div class="muted small">Kandidaten: ${bot.candidates.map((x) => esc(x.symbol)).join(', ')}</div>` : ''}` : ''}
     ${stats ? `<h3>Ergebnis je Modus (gesamt)</h3><div class="tablewrap"><table><tr><th>Modus</th><th>Trades</th><th>Treffer</th><th>Ø</th><th>Summe</th></tr>${stats}</table></div>` : ''}
     ${bot ? `<details><summary class="small">Protokoll</summary><pre class="small" style="white-space:pre-wrap">${esc((bot.log || []).slice(-30).join('\n'))}</pre></details>` : ''}
     <div class="row-btns"><button id="botReload">Aktualisieren</button></div></div>`;

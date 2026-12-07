@@ -63,8 +63,21 @@ export async function barsMany(symbols, interval, days) {
   const start = new Date(Date.now() - days * 864e5).toISOString();
   const sipEnd = new Date(Date.now() - 16 * 60e3).toISOString();
   const res = {};
-  for (let i = 0; i < symbols.length; i += 50) {
-    const chunk = symbols.slice(i, i + 50);
+  // Alpaca schreibt Aktienklassen mit Punkt (BRK.B), Yahoo/Wikipedia mit Bindestrich (BRK-B)
+  const toA = (x) => x.replace('-', '.'), fromA = new Map(symbols.map((x) => [toA(x), x]));
+  const all = symbols.map(toA);
+  for (let i = 0; i < all.length; i += 50) {
+    let chunk = all.slice(i, i + 50);
+    for (let tries = 0; tries < 5; tries++) { // ungültige Symbole aus dem Paket entfernen statt alles zu verwerfen
+      try { await fetchChunk(chunk); break; } catch (e) {
+        const bad = /invalid symbol: ([A-Z0-9.\-]+)/i.exec(e.message || '')?.[1];
+        if (e.status === 400 && bad && chunk.includes(bad)) { console.log(`Alpaca: Symbol ${bad} unbekannt – übersprungen`); chunk = chunk.filter((x) => x !== bad); continue; }
+        throw e;
+      }
+    }
+  }
+  return res;
+  async function fetchChunk(chunk) {
     let sip = null;
     if (astats.sipOk !== false) {
       try { sip = await fetchFeed(chunk, tf, start, sipEnd, 'sip'); astats.sipOk = true; }
@@ -75,18 +88,18 @@ export async function barsMany(symbols, interval, days) {
       const a = toBars(sip?.[s], interval !== '1d'), b = toBars(iex[s], interval !== '1d');
       const last = a.t.length ? a.t[a.t.length - 1] : -Infinity;
       for (let k = 0; k < b.t.length; k++) if (b.t[k] > last) for (const f of ['t', 'o', 'h', 'l', 'c', 'v']) a[f].push(b[f][k]);
-      res[s] = a;
+      res[fromA.get(s) || s] = a;
     }
   }
-  return res;
 }
 
 /** Letzter Handelspreis (Echtzeit, Börse IEX) – für den Trade-Wächter. */
 export async function latestPrice(sym) {
-  const url = `https://data.alpaca.markets/v2/stocks/trades/latest?symbols=${encodeURIComponent(sym)}&feed=iex`;
+  const as = sym.replace('-', '.');
+  const url = `https://data.alpaca.markets/v2/stocks/trades/latest?symbols=${encodeURIComponent(as)}&feed=iex`;
   const r = await fetch(url, { headers: { 'APCA-API-KEY-ID': KEY, 'APCA-API-SECRET-KEY': SECRET }, signal: AbortSignal.timeout(15000) });
   if (!r.ok) throw new Error(`Alpaca HTTP ${r.status}`);
   const js = await r.json();
-  const tr = js.trades?.[sym];
+  const tr = js.trades?.[as];
   return tr ? { p: tr.p, t: Date.parse(tr.t) } : null;
 }

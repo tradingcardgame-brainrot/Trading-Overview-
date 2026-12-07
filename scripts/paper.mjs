@@ -76,6 +76,16 @@ export async function settle(state, S, log = console.log, now = Date.now()) {
   state.updated = now;
 }
 
+/** Grund, warum ein Kandidat NICHT gehandelt wird (null = würde gehandelt). Für Protokoll und App. */
+export function whyNot(x, S) {
+  const ci = x.calibration || {}, f = (v) => (v >= 0 ? '+' : '') + v.toFixed(2);
+  if (!x.direction || Math.abs(x.score) < S.paper_min_score) return `Score ${x.score > 0 ? '+' : ''}${x.score.toFixed(0)} (braucht ±${S.paper_min_score})`;
+  if ((ci.n ?? 0) < S.paper_min_trades) return `nur ${ci.n ?? 0} vergleichbare Trades (braucht ${S.paper_min_trades})`;
+  if (ci.avgR == null || ci.avgR < S.paper_min_avg_r) return `hist. Ø ${ci.avgR != null ? f(ci.avgR) : '–'} R (braucht ${f(S.paper_min_avg_r)})`;
+  if (x.plan.rr < S.paper_min_rr) return `CRV ${x.plan.rr.toFixed(2)} (braucht ${S.paper_min_rr})`;
+  if (!x.bestLev) return 'kein Hebel mit KO hinter Stop';
+  return null;
+}
 export function qualifies(x, S) {
   const ci = x.calibration;
   return x.direction !== 0 && Math.abs(x.score) >= S.paper_min_score && (ci.n ?? 0) >= S.paper_min_trades &&
