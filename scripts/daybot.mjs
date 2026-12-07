@@ -50,10 +50,14 @@ function save(commit) {
   fs.writeFileSync(MEM, JSON.stringify(mem));
   if (!commit || NO_GIT) return;
   try {
-    execSync(`git add ${PAPER} ${BOT} ${MEM}`, { stdio: 'ignore' });
-    execSync(`git commit -m "Test-Bot ${bot.status}: ${state.equity.toFixed(0)} ${state.currency}" || true`, { stdio: 'ignore', shell: '/bin/bash' });
+    const sh = (c) => execSync(c, { stdio: 'ignore', shell: '/bin/bash' });
+    sh('git rebase --abort 2>/dev/null; git merge --abort 2>/dev/null; true'); // evtl. hängengebliebenen Zustand lösen
+    sh(`git add ${PAPER} ${BOT} ${MEM} && git commit -q -m "Test-Bot ${bot.status}: ${state.equity.toFixed(0)} ${state.currency}" || true`);
+    // Nur die eigenen Dateien gehören dem Bot. Andere Dateien, die beim Scannen entstehen (Aktienliste,
+    // Quartalszahlen, Fundamentaldaten), verwirft er – die speichert der Scanner selbst. So gibt es keine Konflikte.
+    sh('git reset -q --hard HEAD && git clean -qfd site/data');
     for (let a = 0; a < 5; a++) {
-      try { execSync('git pull --rebase --autostash -q && git push -q', { stdio: 'ignore' }); return; } catch { execSync(`sleep ${3 * (a + 1)}`); }
+      try { sh('git pull --rebase -q && git push -q'); return; } catch { sh('git rebase --abort 2>/dev/null; true'); execSync(`sleep ${3 * (a + 1)}`); }
     }
     console.log('Push fehlgeschlagen (5 Versuche)');
   } catch (e) { console.log('Speichern fehlgeschlagen: ' + e.message); }
