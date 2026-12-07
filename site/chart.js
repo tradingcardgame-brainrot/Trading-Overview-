@@ -122,6 +122,12 @@ export class Chart {
     hl(p.stop, amp ? (chosen && chosen.ok ? G : R) : '#ff8a80', `Stop ${fmt(p.stop)}`, 1.2, [6, 3]);
     if (!tgtIsLevel) hl(p.target, amp ? rrColor(p.rr) : '#b9f6ca', `Ziel ${fmt(p.target)}`, 1.2, [6, 3]);
     if (chosen && amp) hl(chosen.ko, R, `KO ${chosen.leverage}x ${fmt(chosen.ko)}`, 1, [2, 2]);
+    const ut = res.userTrade;
+    if (ut) { // eigener Trade: kräftige weiße/blaue Linien
+      hl(ut.entryFill ?? ut.entry, '#e5e7eb', `${ut.status === 'aktiv' ? 'Mein Einstieg' : 'Warte auf'} ${fmt(ut.entryFill ?? ut.entry)}`, 2, [8, 4]);
+      hl(ut.stop, '#f87171', `Mein Stop ${fmt(ut.stop)}`, 2, [8, 4]);
+      hl(ut.target, '#4ade80', `Mein Ziel ${fmt(ut.target)}`, 2, [8, 4]);
+    }
     // Linien-Namen am rechten Rand
     if (labelW) for (const [arr, key, name] of [[ind.ema9, 'ema9', 'EMA 9'], [ind.ema21, 'ema21', 'EMA 21'], [ind.ema50, 'ema50', 'EMA 50'], [ind.vwap, 'vwap', 'VWAP']]) {
       const y = Yp(arr[end - 1]); if (y > py && y < py + ph) labels.push({ y, color: amp ? C[key][end - 1] : CLASSIC[key], txt: name, thin: true });

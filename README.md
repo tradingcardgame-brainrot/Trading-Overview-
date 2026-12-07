@@ -29,6 +29,20 @@ Ohne Keys: ⚙︎ → **Demo-Modus** (simulierte Kurse) zum Ausprobieren.
 - **ⓘ** = Details: Plan, Hebel-/KO-Tabelle, warum der Score so ist, aktive Muster, Backtest.
 - **Ampel/Klassisch** schaltet die Farben um. Zoomen mit +/− oder Mausrad, Verschieben durch Ziehen.
 
+### Trade-Planer (Reiter „Trades“)
+
+Im Chart auf **＋** tippen → die App schlägt Richtung, Einstieg (sofort / Limit / Ausbruch), Stop, Ziel, Hebel,
+Einsatz (aus Kapital × Risiko %) und max. Haltedauer vor. Alles anpassbar, mit Warnungen in Ampelfarben.
+**Trade starten** → die App überwacht live und meldet sich mit Ton, Banner und – falls erlaubt – Mitteilung:
+„JETZT KAUFEN“, „JETZT VERKAUFEN – Ziel/Stop/Haltedauer/Börsenschluss“. Gekauft und verkauft wird **manuell**
+in deinem Broker (Trade Republic hat keine offizielle Handels-Schnittstelle). Alle Trades landen im Journal.
+Überwachung nur, solange die App geöffnet ist.
+
+### Scanner aus der App starten
+
+Reiter **Scanner → „Scanner jetzt starten“**. Braucht einmalig einen Fine-grained GitHub-Token
+(nur dieses Repo, Berechtigung *Actions: Read and write*) – Anleitung in ⚙︎ unter „GitHub“.
+
 ### Farben
 
 Alles wird an der vorgeschlagenen Richtung (LONG oder SHORT) gemessen:

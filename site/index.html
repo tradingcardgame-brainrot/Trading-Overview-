@@ -18,6 +18,7 @@
   <nav>
     <button data-view="live" class="active">Live</button>
     <button data-view="scan">Scanner</button>
+    <button data-view="trades">Trades</button>
     <button data-view="paper">Depot</button>
     <button data-view="settings">⚙︎</button>
   </nav>
@@ -48,6 +49,9 @@
   <!-- SCANNER -->
   <section id="view-scan" class="view"><div id="scanBox">Lade Scanner-Ergebnisse …</div></section>
 
+  <!-- TRADES -->
+  <section id="view-trades" class="view"><div id="tradesBox"></div></section>
+
   <!-- DEPOT -->
   <section id="view-paper" class="view"><div id="paperBox">Lade Depot …</div></section>
 
@@ -69,17 +73,31 @@
       <label>Bevorzugter Hebel <select id="sLev"><option>5</option><option>10</option><option>15</option><option>20</option></select></label>
       <label>Maximaler Hebel <select id="sMaxLev"><option>5</option><option>10</option><option>15</option><option>20</option></select></label>
       <label>Ab welchem |Score| ein Signal gilt <input id="sMin" type="number" step="1" min="5" max="80"></label>
+      <label>Trading-Kapital in € <span class="muted">(für den Einsatz-Vorschlag im Trade-Planer)</span><input id="sCap" type="number" step="50" min="0" inputmode="decimal"></label>
+      <label>Risiko pro Trade in % vom Kapital <input id="sRisk" type="number" step="0.1" min="0.1" inputmode="decimal"></label>
       <label>Farbmodus <select id="sColor"><option value="ampel">Ampel (rot/gelb/grün)</option><option value="classic">Klassisch</option></select></label>
     </div>
     <div class="card">
       <h2>GitHub</h2>
-      <label>Repository (für Links zu Scanner &amp; Depot-Einstellungen) <input id="sRepo" placeholder="nutzername/trade-radar"></label>
+      <label>Repository <input id="sRepo" placeholder="nutzername/repo"></label>
+      <label>GitHub-Schlüssel – nur für „Scanner jetzt starten“ <input id="sGh" type="password" autocomplete="off" placeholder="github_pat_…"></label>
+      <details class="small"><summary>So bekommst du den Schlüssel (2 min)</summary>
+        <ol>
+          <li>github.com → Profilbild → <b>Settings</b> → ganz unten <b>Developer settings</b> → <b>Personal access tokens</b> → <b>Fine-grained tokens</b> → <b>Generate new token</b>.</li>
+          <li>Name z. B. „Radar“, Ablauf z. B. 90 Tage.</li>
+          <li><b>Repository access:</b> „Only select repositories“ → dein Radar-Repo.</li>
+          <li><b>Permissions → Repository permissions → Actions: „Read and write“</b>. Sonst nichts.</li>
+          <li><b>Generate token</b> → kopieren → hier einfügen → Speichern.</li>
+        </ol>
+        <p class="muted">Der Schlüssel bleibt nur auf diesem Gerät und kann nur Workflows in diesem einen Repo starten.</p>
+      </details>
     </div>
     <button id="sSave" class="primary">Speichern</button>
     <p class="muted small">Kein Anlageberater. Alle Prozentwerte sind historische Häufigkeiten, keine Garantie.</p>
   </section>
 </main>
 
+<div id="alerts" class="alerts"></div>
 <div id="sheet" class="sheet hidden"><div class="sheet-body"><button class="close" id="sheetClose">✕</button><div id="sheetContent"></div></div></div>
 <footer id="status" class="status">Bereit</footer>
 <script type="module" src="app.js"></script>

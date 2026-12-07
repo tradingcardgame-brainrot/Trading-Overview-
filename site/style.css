@@ -84,3 +84,26 @@ a { color:#60a5fa; }
   .grid.n4 .kv .opt { display:none; }
   .grid.n4 .zoom { display:none; }
 }
+/* Trade-Planer */
+.alerts { position:fixed; top:calc(56px + env(safe-area-inset-top)); left:8px; right:8px; z-index:30; display:flex; flex-direction:column; gap:6px; pointer-events:none; }
+.alert { pointer-events:auto; background:#111827; border:2px solid var(--y); border-radius:12px; padding:10px 12px; box-shadow:0 8px 30px rgba(0,0,0,.6); animation:pop .25s ease; }
+.alert.buy { border-color:var(--acc); } .alert.win { border-color:var(--g); } .alert.sell { border-color:var(--r); }
+.alert b { font-size:15px; } .alert div { font-size:13px; color:var(--mut); margin:3px 0 6px; } .alert button { padding:4px 14px; }
+@keyframes pop { from { transform:translateY(-10px); opacity:0; } to { transform:none; opacity:1; } }
+.seg { display:flex; gap:6px; margin:8px 0; } .seg button { flex:1; font-weight:700; } .seg button.on { background:#1d2531; border-width:2px; }
+.seg button.on.g { border-color:var(--g); color:var(--g); } .seg button.on.r { border-color:var(--r); color:var(--r); }
+.form { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:4px 10px; margin-bottom:8px; }
+.form label { display:flex; flex-direction:column; gap:3px; font-size:12.5px; color:var(--mut); }
+.form input, .form select { width:100%; }
+.warns { margin:10px 0; font-size:13px; display:flex; flex-direction:column; gap:3px; }
+.row-btns { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; } .row-btns button { flex:1; min-width:120px; }
+.tr-hint { font-size:13px; line-height:1.5; border-color:#2b3a55; }
+.card.trade .r1 { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:4px; }
+button.mini { padding:2px 7px; font-size:12px; }
+details summary { cursor:pointer; color:#60a5fa; margin:6px 0; } details ol { padding-left:18px; }
+@media (max-width: 560px) {
+  .brand { display:none; }
+  nav { width:100%; justify-content:space-between; }
+  nav button { flex:1; padding:7px 4px; font-size:13.5px; }
+  nav button[data-view=settings] { flex:0 0 40px; }
+}

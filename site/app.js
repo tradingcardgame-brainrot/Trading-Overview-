@@ -6,6 +6,7 @@ import { analyze, DEFAULT_CFG } from './core/analyze.js';
 import { COMP_LABEL } from './core/scoring.js';
 import { PATTERN_INFO } from './core/patterns.js';
 import { scoreFundamentals } from './core/fundamentals.js';
+import { initTrades, openPlanner, renderTrades, activeFor, liveSymbols } from './trades.js';
 import { G, Y, R, scoreColor, rrColor, ageColor, edgeColor, compColor, patternColor } from './core/colors.js';
 
 // ---------- Einstellungen & Zustand ----------
@@ -16,7 +17,7 @@ const defaultRepo = () => {
   return h.endsWith('.github.io') && seg ? `${h.split('.')[0]}/${seg}` : '';
 };
 const S = { tdKey: '', fhKey: '', demo: false, pollMin: 3, spreadPct: 1.0, leverage: 10, maxLeverage: 20, signalMinScore: 25,
-  colorMode: 'ampel', repo: defaultRepo(), ...LS('tr_settings', {}) };
+  colorMode: 'ampel', repo: defaultRepo(), capital: 1000, riskPct: 1, ghToken: '', ...LS('tr_settings', {}) };
 if (!S.repo) S.repo = defaultRepo();
 let favs = LS('tr_favs', []);
 let gridSyms = LS('tr_grid', []);
@@ -41,6 +42,7 @@ function showView(v) {
   document.querySelectorAll('.view').forEach((s) => s.classList.toggle('active', s.id === 'view-' + v));
   if (v === 'scan') loadScan();
   if (v === 'paper') loadPaper();
+  if (v === 'trades') renderTrades($('#tradesBox'), openFromTrades);
   if (v === 'settings') fillSettings();
   if (v === 'live') panels.forEach((p) => p.chart.draw());
 }
@@ -71,7 +73,7 @@ function addSymbol(sym) {
 }
 function removeSymbol(sym) {
   const p = panels.get(sym); if (!p) return;
-  p.el.remove(); panels.delete(sym); feed.remove(sym);
+  p.el.remove(); panels.delete(sym); if (!activeFor(sym)) feed.remove(sym);
   gridSyms = gridSyms.filter((s) => s !== sym); SAVE('tr_grid', gridSyms); layout(); renderFavs();
 }
 function toggleFav(sym) {
@@ -107,7 +109,7 @@ function createPanel(sym) {
   const p = { el, chart, res: null, cal: null, dirty: false, loading: true, error: null };
   panels.set(sym, p);
   header(sym);
-  loadFundamentals(sym).finally(() => feed.load(sym).then(() => { p.loading = false; compute(sym); })
+  loadFundamentals(sym).finally(() => (feed.get(sym) ? Promise.resolve() : feed.load(sym)).then(() => { p.loading = false; compute(sym); })
     .catch((err) => { p.loading = false; p.error = err.message || String(err); header(sym); }));
 }
 
@@ -125,6 +127,7 @@ function compute(sym) {
   if (!p.cal || Date.now() - p.calAt > 30 * 60e3) { p.cal = calibrate(built, c); p.calAt = Date.now(); }
   const res = analyze(e.bars, e.daily, c, p.cal, built);
   res.calibrationFull = p.cal; res.cfgLeverage = +S.leverage; res.source = e.source; res.snapshotTime = e.snapshotTime;
+  res.userTrade = activeFor(sym);
   p.res = res; p.dirty = false;
   p.chart.set(res, S.colorMode);
   header(sym);
@@ -135,7 +138,7 @@ function header(sym) {
   const p = panels.get(sym); if (!p) return;
   const h = p.el.querySelector('.ph'), r = p.res;
   const icons = `<span class="icons"><button class="${favs.includes(sym) ? 'fav-on' : ''}" data-a="fav" title="Favorit">★</button>
-    <button data-a="info" title="Details">ⓘ</button><button data-a="close" title="Schließen">✕</button></span>`;
+    <button data-a="trade" title="Trade planen">＋</button><button data-a="info" title="Details">ⓘ</button><button data-a="close" title="Schließen">✕</button></span>`;
   if (!r) {
     h.innerHTML = `<div class="r1"><span class="sym">${esc(sym)}</span>${icons}</div>`;
     p.el.querySelector('.cwrap').style.display = p.error ? 'none' : '';
@@ -160,6 +163,9 @@ function header(sym) {
   h.querySelector('[data-a=fav]').onclick = () => toggleFav(sym);
   h.querySelector('[data-a=close]').onclick = () => removeSymbol(sym);
   h.querySelector('[data-a=info]').onclick = () => p.res && openSheet(sym);
+  h.querySelector('[data-a=trade]').onclick = () => p.res ? openPlanner(sym, $('#sheetContent'), () => $('#sheet').classList.remove('hidden')) : status('Erst Kursdaten laden', 'warn');
+  const at = activeFor(sym);
+  if (at) h.querySelector('.r1 .sym').insertAdjacentHTML('afterend', `<span class="badge ${at.status === 'aktiv' ? 'live' : 'delayed'}">Trade ${at.status === 'aktiv' ? 'läuft' : 'wartet'}</span>`);
 }
 
 // ---------- Detail-Ansicht ----------
@@ -215,6 +221,44 @@ function openSheet(sym) {
 $('#sheetClose').onclick = () => $('#sheet').classList.add('hidden');
 $('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') $('#sheet').classList.add('hidden'); });
 
+function openFromTrades(sym) { showView('live'); if (!panels.has(sym)) addSymbol(sym); }
+
+// ---------- Scanner manuell starten (GitHub API) ----------
+async function dispatchScan(out) {
+  if (!S.repo) { out.innerHTML = '<span class="r">Repository fehlt (⚙︎ → GitHub).</span>'; return; }
+  if (!S.ghToken) { out.innerHTML = '<span class="y">Erst einmalig einen GitHub-Schlüssel in ⚙︎ eintragen (Anleitung dort).</span>'; return; }
+  out.textContent = 'Starte …';
+  try {
+    const r = await fetch(`https://api.github.com/repos/${S.repo}/actions/workflows/radar.yml/dispatches`, {
+      method: 'POST', headers: { Authorization: `Bearer ${S.ghToken}`, Accept: 'application/vnd.github+json' },
+      body: JSON.stringify({ ref: 'main', inputs: { mode: 'scan' } }) });
+    if (r.status === 204) { out.innerHTML = '<span class="g">Scanner gestartet ✓ – Ergebnisse in ca. 3–6 Minuten. Dann „Status prüfen“ oder Seite neu laden.</span>'; return; }
+    const js = await r.json().catch(() => ({}));
+    out.innerHTML = `<span class="r">Fehler ${r.status}: ${esc(js.message || '')} ${r.status === 401 || r.status === 403 ? '– Schlüssel/Rechte prüfen (Actions: Read and write)' : ''}</span>`;
+  } catch (e) { out.innerHTML = `<span class="r">${esc(e.message)}</span>`; }
+}
+async function scanStatus(out) {
+  if (!S.repo) return;
+  try {
+    const h = S.ghToken ? { Authorization: `Bearer ${S.ghToken}` } : {};
+    const js = await (await fetch(`https://api.github.com/repos/${S.repo}/actions/runs?per_page=1`, { headers: h })).json();
+    const r = js.workflow_runs?.[0];
+    if (!r) { out.textContent = 'Noch kein Lauf gefunden.'; return; }
+    const st = r.status === 'completed' ? (r.conclusion === 'success' ? '<span class="g">fertig ✓</span>' : `<span class="r">${esc(r.conclusion)}</span>`) : `<span class="y">läuft (${esc(r.status)})</span>`;
+    out.innerHTML = `Letzter Lauf (${esc(r.event === 'workflow_dispatch' ? 'manuell' : r.event === 'schedule' ? 'geplant' : r.event)}, ${new Date(r.created_at).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}): ${st}
+      ${r.status === 'completed' && r.conclusion === 'success' ? ' – <a href="#" id="reloadScan">Ergebnisse laden</a>' : ''}`;
+    out.querySelector('#reloadScan')?.addEventListener('click', (e) => { e.preventDefault(); loadScan(); });
+  } catch (e) { out.textContent = e.message; }
+}
+function scanControls() {
+  return `<div class="row-btns"><button id="scanRun" class="primary">Scanner jetzt starten</button><button id="scanStat">Status prüfen</button></div><div id="scanOut" class="small" style="margin-top:6px"></div>`;
+}
+function bindScanControls() {
+  const out = $('#scanOut'); if (!out) return;
+  $('#scanRun').onclick = () => dispatchScan(out);
+  $('#scanStat').onclick = () => scanStatus(out);
+}
+
 // ---------- Scanner ----------
 const ghLink = (path) => (S.repo ? `https://github.com/${S.repo}/${path}` : null);
 async function loadScan() {
@@ -237,12 +281,15 @@ async function loadScan() {
       <p class="muted small">Scan vom ${new Date(js.created).toLocaleString('de-DE')} · ${js.funnel.universe} Aktien geprüft → ${js.funnel.stage1Pass} nach Filtern → ${js.funnel.stage2} im Detail-Backtest → Top ${js.top.length}.
       Spread im Scan: ${js.settings.spread_pct} % bei ${js.settings.leverage}x. ${js.errors ? js.errors + ' Abrufe fehlgeschlagen.' : ''}</p>
       <div class="tablewrap"><table><tr><th>Aktie</th><th>Kurs</th><th>Richtung</th><th>Score</th><th>Treffer · Ø</th><th>CRV</th><th>Hebel</th><th>Muster</th></tr>${rows || '<tr><td colspan=8>Keine Aktie erfüllt gerade die Kriterien.</td></tr>'}</table></div>
-      <p class="small">Zeile antippen = als Chart öffnen. ${run ? `<a href="${run}" target="_blank">Scanner jetzt manuell starten (GitHub → Run workflow)</a>` : ''}</p>
+      <p class="small">Zeile antippen = als Chart öffnen.</p>${scanControls()}
+      <p class="muted small">Vor 15:30 Uhr findet der Scanner nur deutsche Aktien (US-Börse noch zu).</p>
       <p class="muted small">Ablauf: 1) Liquidität, Kurs ≥ 5, passende Schwankung (ATR) → 2) Signal-Score, Chance/Risiko, Hebel mit KO hinter dem Stop → 3) Backtest je Aktie (60 Tage, nach Spread) → Rang nach Ø R und Score-Stärke.</p></div>`;
     box.querySelectorAll('tr.click').forEach((tr) => (tr.onclick = () => { showView('live'); addSymbol(tr.dataset.s); }));
+    bindScanControls();
   } catch (e) {
     box.innerHTML = `<div class="card"><h2>Scanner</h2><p>Noch keine Ergebnisse (${esc(e.message)}). Der Scanner läuft über GitHub Actions automatisch 2× pro Handelstag.</p>
-      ${ghLink('actions') ? `<p><a href="${ghLink('actions/workflows/radar.yml')}" target="_blank">Jetzt manuell starten</a></p>` : '<p class="muted">Repository in den Einstellungen eintragen, dann erscheint hier ein Start-Link.</p>'}</div>`;
+      ${scanControls()}</div>`;
+    bindScanControls();
   }
 }
 
@@ -300,12 +347,14 @@ function fillSettings() {
   $('#sTd').value = S.tdKey; $('#sFh').value = S.fhKey; $('#sDemo').checked = S.demo; $('#sPoll').value = S.pollMin;
   $('#sSpread').value = S.spreadPct; $('#sLev').value = S.leverage; $('#sMaxLev').value = S.maxLeverage; $('#sMin').value = S.signalMinScore;
   $('#sColor').value = S.colorMode; $('#sRepo').value = S.repo;
+  $('#sCap').value = S.capital; $('#sRisk').value = S.riskPct; $('#sGh').value = S.ghToken;
 }
 $('#sSave').onclick = () => {
   const reload = S.tdKey !== $('#sTd').value.trim() || S.fhKey !== $('#sFh').value.trim() || S.demo !== $('#sDemo').checked;
   Object.assign(S, { tdKey: $('#sTd').value.trim(), fhKey: $('#sFh').value.trim(), demo: $('#sDemo').checked, pollMin: +$('#sPoll').value || 3,
     spreadPct: +$('#sSpread').value || 0, leverage: +$('#sLev').value, maxLeverage: +$('#sMaxLev').value, signalMinScore: +$('#sMin').value || 25,
-    colorMode: $('#sColor').value, repo: $('#sRepo').value.trim() });
+    colorMode: $('#sColor').value, repo: $('#sRepo').value.trim(),
+    capital: +$('#sCap').value || 1000, riskPct: +$('#sRisk').value || 1, ghToken: $('#sGh').value.trim() });
   saveSettings(); $('#qSpread').value = S.spreadPct; $('#qLev').value = S.leverage; $('#qColors').textContent = S.colorMode === 'ampel' ? 'Ampel' : 'Klassisch';
   if (reload) { location.reload(); return; }
   recalibrateAll(); showView('live');
@@ -321,6 +370,13 @@ $('#sSave').onclick = () => {
   if (!S.tdKey && !S.demo) status('Keine API-Keys: Einstellungen öffnen oder Demo-Modus aktivieren', 'warn');
   else status(S.demo ? 'Demo-Modus – simulierte Kurse' : S.fhKey ? 'Verbinde mit Finnhub …' : `Twelve Data – Aktualisierung alle ${S.pollMin} min (kein Finnhub-Key)`);
   feed.connect();
+  initTrades({ S, feed, status, saveSettings, getRes: (s) => panels.get(s)?.res,
+    ensureLoaded: (s) => { if (!feed.get(s)) feed.load(s).catch((e) => status(`${s}: ${e.message}`, 'bad')); },
+    closeSheet: () => $('#sheet').classList.add('hidden'),
+    onChange: () => { if ($('#view-trades').classList.contains('active')) renderTrades($('#tradesBox'), openFromTrades); panels.forEach((p, s) => { if (p.res) { p.res.userTrade = activeFor(s); p.chart.draw(); header(s); } }); },
+    onTick: () => { if ($('#view-trades').classList.contains('active') && Date.now() - (window._trR || 0) > 5000) { window._trR = Date.now(); renderTrades($('#tradesBox'), openFromTrades); } } });
+  for (const s of liveSymbols()) if (!gridSyms.includes(s)) feed.load(s).catch(() => {});
+  try { navigator.serviceWorker?.register('sw.js'); } catch {}
   for (const s of gridSyms.slice(0, MAX)) createPanel(s);
   layout();
   setInterval(() => panels.forEach((p, s) => p.dirty && compute(s)), 2000);
