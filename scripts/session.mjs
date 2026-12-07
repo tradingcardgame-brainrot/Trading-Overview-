@@ -63,8 +63,8 @@ while (true) {
     if (now - lastScan > (S.session_scan_every_min ?? 60) * 60e3) {
       const out = await scan(universe, S, log);
       if (out.error) log(out.error);
-      state.candidates = out.top.map((x) => ({ symbol: x.symbol, name: x.name, direction: x.direction, score: x.score }));
-      lastScan = now;
+      state.candidates = out.top.map((x) => ({ symbol: x.symbol, name: x.name, direction: x.direction, score: x.score, earnings: x.earnings || null }));
+      if (!out.marketClosed) lastScan = now; // Börse zu/noch keine Kerze: in 5 min erneut versuchen
       if (!state.candidates.length) log('Keine Kandidaten – US-Börse evtl. geschlossen (15:30–22:00 Uhr)');
     }
     if (state.candidates.length) regime = await getRegime(() => {});

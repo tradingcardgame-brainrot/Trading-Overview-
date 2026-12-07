@@ -85,12 +85,16 @@ while (true) {
   const before = snap();
   try {
     if (state.open.length) await settle(state, S, log, now);
-    if (now - lastScan > (S.session_scan_every_min ?? 60) * 60e3) {
+    if (m >= OPEN + 6 && now - lastScan > (S.session_scan_every_min ?? 60) * 60e3) { // erst ab 9:36 NY: erste Kerzen abwarten
       const out = await scan(universe, S, log);
-      if (out.marketClosed && m > OPEN + 15) { log('US-Börse heute geschlossen (Feiertag?) – Bot beendet.'); closedDay = true; break; }
-      bot.candidates = out.top.map((x) => ({ symbol: x.symbol, name: x.name, direction: x.direction, score: x.score, earnings: x.earnings || null }));
-      lastScan = bot.lastScan = now;
-      if (!out.marketClosed) log(`Scan: ${bot.candidates.length} Kandidaten (${bot.candidates.map((x) => x.symbol).join(', ') || '–'})`);
+      if (out.marketClosed) {
+        if (m > OPEN + 25) { log('US-Börse heute geschlossen (Feiertag?) – Bot beendet.'); closedDay = true; break; }
+        log('Noch keine frischen Kurse – neuer Versuch in 5 min');
+      } else {
+        bot.candidates = out.top.map((x) => ({ symbol: x.symbol, name: x.name, direction: x.direction, score: x.score, earnings: x.earnings || null }));
+        lastScan = bot.lastScan = now;
+        log(`Scan: ${bot.candidates.length} Kandidaten (${bot.candidates.map((x) => x.symbol).join(', ') || '–'})`);
+      }
     }
     const regime = bot.candidates.length ? await getRegime(() => {}) : null;
     if (regime) bot.regime = { label: regime.label, v: regime.v, dir: regime.dir };
