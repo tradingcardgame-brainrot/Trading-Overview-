@@ -62,6 +62,7 @@ export function evaluate(tr, bars, now, S) {
       stop = manageStop({ side: tr.side, entry: tr.entry, stop0: tr.stop, stop, best }, tr.atr).stop;
     }
   }
+  tr.last = bars.c[bars.c.length - 1]; tr.lastAt = bars.t[bars.t.length - 1] + BAR; tr.stop_now = stop; // für die Live-Anzeige im Depot
   if (sw) { if (now >= sw.expires) return settleAt(tr, bars.c[last], 'Zeit (5 Handelstage)', sw.expires, S); return null; }
   if (now - bars.t[last] > 45 * 60e3) return settleAt(tr, bars.c[last], 'Handelsschluss', bars.t[last] + BAR, S);
   return null; // läuft noch

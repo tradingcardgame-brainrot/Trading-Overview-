@@ -45,7 +45,9 @@ const feed = new DataFeed(() => S, (sym) => { const p = panels.get(sym); if (p) 
 
 // ---------- Navigation ----------
 document.querySelectorAll('nav button').forEach((b) => b.addEventListener('click', () => showView(b.dataset.view)));
+let liveTimer = null;
 function showView(v) {
+  clearInterval(liveTimer); liveTimer = null;
   document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('active', b.dataset.view === v));
   document.querySelectorAll('.view').forEach((s) => s.classList.toggle('active', s.id === 'view-' + v));
   if (v === 'scan') loadScan();
@@ -426,10 +428,13 @@ async function loadPaper(manual = false) {
       <canvas id="eqCurve" style="width:100%;height:180px;margin-top:10px"></canvas>
       <p class="muted small">Regeln: ${esc(P.rules || '')}. Stand ${new Date(P.updated).toLocaleString('de-DE')}.
       ${spreadEdit ? `<a href="${spreadEdit}" target="_blank">Spread/Regeln fürs Depot ändern</a>` : ''}</p></div>
-      <div class="card"><h2>Offene Positionen</h2><div class="tablewrap"><table><tr><th>Position</th><th>Eröffnet</th><th>Einstieg</th><th>Stop</th><th>Ziel</th><th>Einsatz</th></tr>${openRows || '<tr><td colspan=6 class="muted">keine</td></tr>'}</table></div></div>
+      <div class="card"><h2>Offene Positionen <span id="liveSum" class="small"></span></h2>
+        <div id="liveOpen">${(P.open || []).length ? '' : '<p class="muted">keine</p>'}</div>
+        ${(P.open || []).length ? `<p class="muted small" id="liveNote"></p><details><summary class="small">Tabelle</summary><div class="tablewrap"><table><tr><th>Position</th><th>Eröffnet</th><th>Einstieg</th><th>Stop</th><th>Ziel</th><th>Einsatz</th></tr>${openRows}</table></div></details>` : ''}</div>
       <div class="card"><h2>Abgeschlossene Trades</h2><div class="tablewrap"><table><tr><th>Position</th><th>Datum</th><th>Ausstieg</th><th>R</th><th>Ergebnis</th></tr>${closedRows || '<tr><td colspan=5 class="muted">noch keine</td></tr>'}</table></div></div>`;
     drawCurve($('#eqCurve'), P.curve || [], start);
     bindBot(box, modeNow);
+    startLiveOpen(P, cfgAll);
     if (manual) { // sichtbare Rückmeldung nach „Aktualisieren“
       const out = box.querySelector('#refreshOut'), hm = (ms) => new Date(ms).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
       const age = bot ? Math.round((Date.now() - bot.updated) / 60000) : null, same = bot && lastBotUpdate === bot.updated;
@@ -443,6 +448,57 @@ async function loadPaper(manual = false) {
     box.innerHTML = `<div class="card"><h2>Spielgeld-Depot</h2><p>${esc(e.message)}. Das Depot wird automatisch vom Scanner (GitHub Actions) geführt.</p></div>`;
   }
 }
+// ---------- Offene Spielgeld-Positionen live ----------
+// Gleiche Formel wie die Abrechnung im Bot (scripts/paper.mjs settleAt):
+// Schein-Rendite = Hebel × Kursbewegung − Spread (min. −100 %), Ergebnis = Einsatz × Rendite − 2 × Gebühr, R = Ergebnis / Risiko-Betrag
+const quoteCache = new Map();
+async function quote(sym) {
+  const c = quoteCache.get(sym); if (c && Date.now() - c.at < 25e3) return c;
+  if (!S.fhKey || S.demo) return null;
+  try {
+    const js = await (await fetch(`https://finnhub.io/api/v1/quote?symbol=${encodeURIComponent(sym.replace('-', '.'))}&token=${encodeURIComponent(S.fhKey)}`, { signal: AbortSignal.timeout(8000) })).json();
+    if (js?.c > 0) { const q = { p: js.c, t: js.t * 1000, at: Date.now(), src: 'Finnhub' }; quoteCache.set(sym, q); return q; }
+  } catch {}
+  return null;
+}
+function startLiveOpen(P, cfgAll) {
+  clearInterval(liveTimer); liveTimer = null;
+  const open = P.open || []; if (!open.length) return;
+  const spread = cfgAll?.spread_pct ?? +S.spreadPct ?? 1, fee = cfgAll?.fee_eur ?? 1, cur = esc(P.currency || 'RT');
+  const tick = async () => {
+    const box = $('#liveOpen'); if (!box) { clearInterval(liveTimer); return; }
+    let sum = 0, srcs = new Set(), oldest = Infinity;
+    const cards = await Promise.all(open.map(async (t) => {
+      const q = await quote(t.symbol);
+      const p = q?.p ?? t.last, at = q?.t ?? t.lastAt; if (q) srcs.add('Finnhub live'); else if (t.last) srcs.add('Bot-Stand');
+      if (!p) return `<div class="kv"><b>${esc(t.symbol)}</b> – noch kein Kurs</div>`;
+      if (at) oldest = Math.min(oldest, at);
+      const d = t.side === 'long' ? 1 : -1, move = ((p - t.entry) / t.entry) * d;
+      const ret = Math.max(-1, t.leverage * move - spread / 100), pnl = t.amount * ret - 2 * fee, r = t.risk_amount ? pnl / t.risk_amount : 0;
+      sum += pnl;
+      const stopNow = t.stop_now ?? t.stop, toStop = ((p - stopNow) / p) * 100 * d, toTgt = t.target != null ? ((t.target - p) / p) * 100 * d : null;
+      // Fortschritt zwischen Stop (0 %) und Ziel (100 %)
+      const lo = stopNow, hi = t.target ?? (t.entry + d * 2 * Math.abs(t.entry - t.stop));
+      const pos = Math.max(0, Math.min(100, ((p - lo) / (hi - lo)) * 100)), ePos = Math.max(0, Math.min(100, ((t.entry - lo) / (hi - lo)) * 100));
+      const c = pnl > 0 ? 'g' : pnl < 0 ? 'r' : 'y';
+      return `<div class="card" style="margin:6px 0;padding:8px 10px;border-left:4px solid var(--${c})">
+        <div class="kv"><b>${esc(t.symbol)}</b> ${t.side === 'long' ? 'LONG' : 'SHORT'} ${t.leverage}x ${t.mode ? `<span class="muted small">${esc(t.mode)}</span>` : ''}
+          <span style="float:right" class="${c}"><b>${pnl >= 0 ? '+' : ''}${fmt(pnl, 0)} ${cur}</b> · ${r >= 0 ? '+' : ''}${r.toFixed(2)} R</span></div>
+        <div class="kv small">Kurs <b>${fmt(p)}</b> (Einstieg ${fmt(t.entry)}, ${move * d >= 0 ? '+' : ''}${(move * d * 100).toFixed(2)} %) · Schein ${ret >= 0 ? '+' : ''}${(ret * 100).toFixed(1)} % · Wert ≈ ${fmt(t.amount * (1 + ret), 0)} ${cur}</div>
+        <div style="position:relative;height:8px;border-radius:4px;margin:6px 0;background:linear-gradient(90deg,rgba(239,68,68,.35),rgba(234,179,8,.25),rgba(34,197,94,.35))">
+          <div title="Einstieg" style="position:absolute;left:${ePos}%;top:-2px;width:2px;height:12px;background:var(--mut)"></div>
+          <div title="Kurs" style="position:absolute;left:calc(${pos}% - 5px);top:-2px;width:10px;height:12px;border-radius:6px;background:#fff"></div></div>
+        <div class="kv small muted">Stop ${fmt(stopNow)}${stopNow !== t.stop ? ' 🔒 nachgezogen' : ''} (noch ${toStop.toFixed(2)} %) · Ziel ${t.target != null ? fmt(t.target) + ` (noch ${toTgt.toFixed(2)} %)` : 'Schluss > SMA5'}${t.swing ? ` · 📅 bis ${new Date(t.swing.expires).toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' })}` : ''}</div></div>`;
+    }));
+    box.innerHTML = cards.join('');
+    const sc = sum > 0 ? 'g' : sum < 0 ? 'r' : 'y';
+    $('#liveSum').innerHTML = `· <span class="${sc}">${sum >= 0 ? '+' : ''}${fmt(sum, 0)} ${cur} offen</span>`;
+    const note = $('#liveNote');
+    if (note) note.textContent = `Kurse: ${[...srcs].join(' / ') || '–'}${isFinite(oldest) ? `, Stand ${new Date(oldest).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}` : ''}${isFinite(oldest) && Date.now() - oldest > 30 * 60e3 ? ' (Börse geschlossen – letzter Kurs)' : ''} · aktualisiert sich alle 30 s · inkl. ${spread} % Spread und ${fmt(2 * fee, 0)} € Gebühren${S.fhKey ? '' : ' · Für Live-Kurse Finnhub-Key in ⚙︎ eintragen'}.`;
+  };
+  tick(); liveTimer = setInterval(tick, 30e3);
+}
+
 // ---------- Konter-Sicht (einen Schritt weiter denken) ----------
 function konterHtml(sym, r) {
   try {
