@@ -1,0 +1,57 @@
+{
+ "created": 1796723525364,
+ "aktien": 150,
+ "kostenProTrade": "1 % Spread / Hebel 10 + 1 € Gebühr je Order bei 500 €",
+ "rows": [
+  {
+   "art": "normale Signale",
+   "trades": 144096,
+   "aktien": 150,
+   "bruttoR": 0.0021510454298262435,
+   "nettoR": -0.8701997123839975,
+   "treffer": 0.4859052298467688,
+   "aktienBruttoPositiv": 0.4266666666666667,
+   "band95": 0.006195999224962522
+  },
+  {
+   "art": "Konter gesamt",
+   "trades": 31125,
+   "aktien": 150,
+   "bruttoR": 0.005331264706266203,
+   "nettoR": -0.5394632103761648,
+   "treffer": 0.19428112449799198,
+   "aktienBruttoPositiv": 0.44666666666666666,
+   "band95": 0.013331611133755993
+  },
+  {
+   "art": "Falle (gegen das Muster)",
+   "trades": 26027,
+   "aktien": 150,
+   "bruttoR": 0.006828862322275991,
+   "nettoR": -0.4810845489031066,
+   "treffer": 0.1755868905367503,
+   "aktienBruttoPositiv": 0.44,
+   "band95": 0.014578916929661536
+  },
+  {
+   "art": "Übertreibung (gegen das Muster)",
+   "trades": 1466,
+   "aktien": 150,
+   "bruttoR": -0.07307212572361647,
+   "nettoR": -1.6279039790443612,
+   "treffer": 0.369031377899045,
+   "aktienBruttoPositiv": 0.4066666666666667,
+   "band95": 0.061428559644295055
+  },
+  {
+   "art": "Zweite Welle (mit dem Muster, später)",
+   "trades": 8228,
+   "aktien": 150,
+   "bruttoR": 0.029460671842127296,
+   "nettoR": -0.5327257194357471,
+   "treffer": 0.2399124939231891,
+   "aktienBruttoPositiv": 0.6466666666666666,
+   "band95": 0.025929263185702503
+  }
+ ]
+}
