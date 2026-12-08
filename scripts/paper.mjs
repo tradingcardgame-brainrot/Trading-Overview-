@@ -77,6 +77,21 @@ export async function settle(state, S, log = console.log, now = Date.now()) {
   state.updated = now;
 }
 
+/** Hebel für Konter-Trades: höchster, bei dem der Knock-out mindestens 1,5 × so weit weg ist wie der Stop. */
+export function konterLev(stopPct, maxL = 20) {
+  let best = null; for (const L of [5, 10, 15, 20]) if (L <= maxL && 100 / L >= 1.5 * stopPct) best = L;
+  return best;
+}
+export function whyNotKonter(x, S) {
+  const k = x.konter, f = (v) => (v >= 0 ? '+' : '') + v.toFixed(2);
+  if (!k) return 'gerade kein Konter-Setup (Falle/Übertreibung/zweite Welle)';
+  const st = k.stats;
+  if (st.n < (S.konter_min_n ?? 8)) return `${k.label}: nur ${st.n} hist. Fälle (braucht ${S.konter_min_n ?? 8})`;
+  if (st.avgR < (S.konter_min_avg_r ?? -0.1)) return `${k.label}: hist. Ø ${f(st.avgR)} R, vor Kosten ${f(st.grossR)} R (braucht ${f(S.konter_min_avg_r ?? -0.1)})`;
+  if (k.rr < 1) return `${k.label}: CRV ${k.rr.toFixed(2)} < 1`;
+  if (!konterLev(k.stopPct, S.max_leverage)) return `${k.label}: Stop ${k.stopPct.toFixed(2)} % zu weit für Hebel ≥ 5x`;
+  return null;
+}
 /** Grund, warum ein Kandidat NICHT gehandelt wird (null = würde gehandelt). Für Protokoll und App. */
 export function whyNot(x, S) {
   const ci = x.calibration || {}, f = (v) => (v >= 0 ? '+' : '') + v.toFixed(2);
@@ -110,9 +125,14 @@ export function openTrades(state, top, S, log = console.log, now = Date.now(), m
     if (state.open.length >= S.max_open_positions) break;
     if (S.max_trades_day && tradesToday >= S.max_trades_day) { log(`Tageslimit ${S.max_trades_day} Trades erreicht`); break; }
     if (openSyms.has(x.symbol)) continue;
-    if (S.learn ? !(dec.get(x.symbol).go && x.plan.rr >= S.paper_min_rr && x.bestLev) : !qualifies(x, S)) continue;
-    const L = Math.min(x.bestLev, S.max_leverage), d = x.direction;
-    const entry = x.price, stop = x.plan.stop, target = x.plan.target;
+    let L, d, entry = x.price, stop, target;
+    if (S.konter) { // Konter-Modus: Richtung, Stop und Ziel kommen aus dem Konter-Signal
+      if (whyNotKonter(x, S)) continue;
+      d = x.konter.dir; stop = x.konter.stop; target = x.konter.target; L = konterLev(x.konter.stopPct, S.max_leverage);
+    } else {
+      if (S.learn ? !(dec.get(x.symbol).go && x.plan.rr >= S.paper_min_rr && x.bestLev) : !qualifies(x, S)) continue;
+      L = Math.min(x.bestLev, S.max_leverage); d = x.direction; stop = x.plan.stop; target = x.plan.target;
+    }
     const ko = d > 0 ? entry * (1 - 1 / L) : entry * (1 + 1 / L);
     const riskAmt = state.equity * (S.risk_per_trade_pct / 100);
     const lossFrac = L * (Math.abs(entry - stop) / entry) + S.spread_pct / 100; // Verlust des Scheins am Stop
@@ -121,7 +141,9 @@ export function openTrades(state, top, S, log = console.log, now = Date.now(), m
     amount = Math.round(amount * 100) / 100;
     const tr = { id: `${x.symbol}-${now}`, symbol: x.symbol, side: d > 0 ? 'long' : 'short', leverage: L, entry, stop, target, ko,
       amount, risk_amount: amount * lossFrac, opened: now, score: x.score, hist_avg_r: x.calibration.avgR, hist_n: x.calibration.n,
-      max_hold_min: S.max_hold_min || null, atr: x.atr || null, mode: S.mode_name || 'safe', features: features(x, now),
+      max_hold_min: S.max_hold_min || null, atr: x.atr || null, mode: S.mode_name || 'safe',
+      features: S.konter ? [...features({ ...x, direction: d }, now), `konter:${x.konter.type}`] : features(x, now),
+      konter: S.konter ? { type: x.konter.type, src: x.konter.src } : undefined,
       decision: dec.has(x.symbol) ? { sig: +dec.get(x.symbol).sig.toFixed(3), exp: +dec.get(x.symbol).exp.toFixed(3), total: +dec.get(x.symbol).total.toFixed(3) } : null };
     state.open.push(tr); openSyms.add(x.symbol); committed += amount; tradesToday++;
     log(`Eröffnet [${S.mode_label || 'Safe'}] ${x.symbol} ${tr.side} ${L}x${tr.decision ? ` (Signal ${tr.decision.sig.toFixed(2)} + Erfahrung ${tr.decision.exp >= 0 ? '+' : ''}${tr.decision.exp.toFixed(2)})` : ''}: Einsatz ${amount.toFixed(0)} ${state.currency}, Stop ${stop.toFixed(2)}, Ziel ${target.toFixed(2)}`);

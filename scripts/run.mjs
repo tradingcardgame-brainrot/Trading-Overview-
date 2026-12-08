@@ -31,6 +31,7 @@ if (mode === 'notify-test') {
   process.exit(0);
 }
 const S = JSON.parse(fs.readFileSync('config/settings.json', 'utf8'));
+if (mode === 'research') { await import('./research.mjs'); process.exit(0); }
 const readJson = (p, d) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return d; } };
 
 if (mode === 'report') { // Wochenbericht per Telegram (freitags nach US-Börsenschluss)

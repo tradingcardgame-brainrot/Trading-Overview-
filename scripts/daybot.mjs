@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import { execSync } from 'node:child_process';
 import { refreshUniverse } from './universe.mjs';
 import { scan, getRegime } from './scan.mjs';
-import { newState, settle, openTrades, rulesText, settleAt, whyNot } from './paper.mjs';
+import { newState, settle, openTrades, rulesText, settleAt, whyNot, whyNotKonter } from './paper.mjs';
 import { chart } from './yahoo.mjs';
 import { makeEvaluator } from './candidates.mjs';
 import { tradeEventsText } from './events.mjs';
@@ -147,7 +147,8 @@ while (true) {
       const openSyms = new Set(state.open.map((t) => t.symbol));
       bot.evals = evals.map((x) => ({ symbol: x.symbol, score: Math.round(x.score), avgR: x.calibration.avgR, n: x.calibration.n, rr: x.plan.rr,
         grossR: x.calibration.grossR, costR: x.calibration.avgCostR, stopPct: x.calibration.stopPct,
-        lev: x.bestLev, why: openSyms.has(x.symbol) ? 'offen' : S.learn ? ultraWhy(x, now) : whyNot(x, S) || 'erfüllt – Limit/Kapital' }));
+        lev: x.bestLev, konter: x.konter ? `${x.konter.label} nach ${x.konter.srcLabel}` : null,
+        why: openSyms.has(x.symbol) ? 'offen' : S.konter ? whyNotKonter(x, S) || 'erfüllt – Limit/Kapital' : S.learn ? ultraWhy(x, now) : whyNot(x, S) || 'erfüllt – Limit/Kapital' }));
       bot.evalsAt = now;
       if (state.open.length === n0 && (round % 3 === 0 || lastScan === now)) {
         const counts = {}; for (const e of bot.evals) { const k = e.why.split(' (')[0].replace(/[+−-]?\d+(\.\d+)?/g, '#'); counts[k] = (counts[k] || 0) + 1; }

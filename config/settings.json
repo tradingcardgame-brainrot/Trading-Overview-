@@ -98,6 +98,22 @@
       "top_n": 20,
       "scan_min_rr": 1.0,
       "learn": true
+    },
+    "konter": {
+      "label": "Konter (1 Schritt weiter)",
+      "info": "Handelt nicht das offensichtliche Muster, sondern die Reaktion der Masse darauf: Fallen (Muster scheitert → Gegenrichtung), Übertreibungen (Bewegung schon gelaufen → Gegenrichtung) und zweite Wellen (Einstieg erst nach dem Rücksetzer). Nur wenn diese Konter-Art bei der Aktie im Backtest nicht klar verliert.",
+      "konter": true,
+      "konter_min_n": 8,
+      "konter_min_avg_r": -0.1,
+      "paper_min_rr": 1.0,
+      "risk_per_trade_pct": 1.5,
+      "max_position_pct": 30,
+      "max_trades_day": 15,
+      "day_loss_limit_pct": 5,
+      "skip_earnings": true,
+      "regime_damp": 0.0,
+      "top_n": 20,
+      "scan_min_rr": 1.0
     }
   }
 }

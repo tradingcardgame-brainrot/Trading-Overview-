@@ -115,3 +115,5 @@ details summary { cursor:pointer; color:#60a5fa; margin:6px 0; } details ol { pa
 .costtab td.g { background:rgba(34,197,94,.12); } .costtab td.y { background:rgba(234,179,8,.12); } .costtab td.r { background:rgba(239,68,68,.12); }
 .warrant { font-size:13px; }
 button[disabled] { opacity:.45; cursor:not-allowed; }
+
+.flash { animation: flash 1.2s ease-out; } @keyframes flash { 0% { background: rgba(34,197,94,.35); } 100% { background: transparent; } }

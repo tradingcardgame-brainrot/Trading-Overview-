@@ -10,6 +10,7 @@ import { initTrades, openPlanner, renderTrades, activeFor, liveSymbols } from '.
 import { G, Y, R, scoreColor, rrColor, ageColor, edgeColor, compColor, patternColor } from './core/colors.js';
 import { earningsInfo } from './core/earnings.js';
 import { topFeatures, featureText, LEARN } from './core/learn.js';
+import { konterNow, calibrateKonter, KONTER_TYPES } from './core/second.js';
 import { fx, loadFx, loadEarnings, earnList, earnSource, computeRegime, marketBarHtml, INDEXES, warrantHtml, warrantShort, costCardHtml, typicalAmount } from './extras.js';
 
 // ---------- Einstellungen & Zustand ----------
@@ -240,6 +241,7 @@ function openSheet(sym) {
     ${r.earnings ? `<p class="${r.earnings.risk === 'hoch' ? 'r' : r.earnings.risk === 'morgen' ? 'y' : 'muted'}">📅 ${esc(r.earnings.label)}${r.earnings.risk !== 'gering' ? ' – Kurse springen um Zahlen-Termine oft stark; Knock-outs können über Nacht wertlos werden. Daytrade spätestens vor Börsenschluss schließen.' : ''}</p>` : `<p class="muted small">📅 Keine Quartalszahlen in den nächsten Tagen bekannt${earnList ? ` (Quelle ${esc(earnSource)})` : ' (kein Kalender geladen – Finnhub-Key nötig)'}.</p>`}
     ${r.regime ? `<p class="small">Marktlage: <b class="${r.regime.dir > 0 ? 'g' : r.regime.dir < 0 ? 'r' : 'y'}">${esc(r.regime.label)}</b>${r.regimeAgainst ? ` – Signal läuft dagegen, Score von ${r.rawScore.toFixed(0)} auf ${r.score.toFixed(0)} abgeschwächt.` : ''}</p>` : ''}
     <h3>Aktive Muster</h3><div>${act}</div>
+    ${konterHtml(sym, r)}
     <h3>Hebel / Knock-out (${side})</h3>
     <div class="tablewrap"><table><tr><th>Hebel</th><th>KO ca.</th><th>Abstand</th><th>Schein bei Ziel</th><th>bei Stop</th><th></th></tr>${levRows}</table></div>
     <p class="muted small">Näherung für Turbos/Knock-outs: Abstand zum KO ≈ 1/Hebel, Spread abgezogen. Aufgeld, Finanzierungskosten, Bezugsverhältnis nicht enthalten. Für klassische Optionsscheine gilt das nicht.</p>
@@ -390,8 +392,10 @@ async function repoFile(path) {
   return r.json();
 }
 // ---------- Spielgeld-Depot ----------
-async function loadPaper() {
+let lastBotUpdate = null;
+async function loadPaper(manual = false) {
   const box = $('#paperBox');
+  const t0 = Date.now();
   try {
     let P = await repoFile('site/data/paper.json').catch(() => null); // frisch aus dem Repo (Bot schreibt alle ~10 min)
     if (!P) { const r = await fetch(`data/paper.json?t=${Date.now()}`); if (!r.ok) throw new Error('noch keine Trades'); P = await r.json(); }
@@ -405,7 +409,7 @@ async function loadPaper() {
     const cur = P.currency || 'RT';
     const openRows = (P.open || []).map((t) => `<tr><td><b>${esc(t.symbol)}</b> ${t.side === 'long' ? 'LONG' : 'SHORT'} ${t.leverage}x</td><td>${new Date(t.opened).toLocaleString('de-DE')}</td>
       <td>${fmt(t.entry)}</td><td class="r">${fmt(t.stop)}</td><td class="g">${fmt(t.target)}</td><td>${fmt(t.amount, 0)} ${cur}</td></tr>`).join('');
-    const mTag = { safe: ['S', 'g'], moderat: ['M', 'y'], risiko: ['H', 'r'], ultra: ['U', 'r'] };
+    const mTag = { safe: ['S', 'g'], moderat: ['M', 'y'], risiko: ['H', 'r'], ultra: ['U', 'r'], konter: ['K', 'y'] };
     const closedRows = closed.slice(-60).reverse().map((t) => `<tr><td><b>${esc(t.symbol)}</b> ${t.side === 'long' ? 'L' : 'S'} ${t.leverage}x <span class="${(mTag[t.mode || 'safe'] || mTag.safe)[1]} small" title="Modus">${(mTag[t.mode || 'safe'] || mTag.safe)[0]}</span></td>
       <td>${new Date(t.opened).toLocaleDateString('de-DE')}</td><td>${esc(t.exit_reason)}</td>
       <td class="${c(t.r)}">${t.r >= 0 ? '+' : ''}${t.r.toFixed(2)} R</td><td class="${c(t.pnl)}">${t.pnl >= 0 ? '+' : ''}${fmt(t.pnl, 0)} ${cur}</td></tr>`).join('');
@@ -426,10 +430,32 @@ async function loadPaper() {
       <div class="card"><h2>Abgeschlossene Trades</h2><div class="tablewrap"><table><tr><th>Position</th><th>Datum</th><th>Ausstieg</th><th>R</th><th>Ergebnis</th></tr>${closedRows || '<tr><td colspan=5 class="muted">noch keine</td></tr>'}</table></div></div>`;
     drawCurve($('#eqCurve'), P.curve || [], start);
     bindBot(box, modeNow);
+    if (manual) { // sichtbare Rückmeldung nach „Aktualisieren“
+      const out = box.querySelector('#refreshOut'), hm = (ms) => new Date(ms).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      const age = bot ? Math.round((Date.now() - bot.updated) / 60000) : null, same = bot && lastBotUpdate === bot.updated;
+      out.innerHTML = `<span class="g">✓ Aktualisiert um ${hm(Date.now())}</span> (${((Date.now() - t0) / 1000).toFixed(1)} s) · Bot-Stand ${bot ? hm(bot.updated).slice(0, 5) + ` (vor ${age} min)` : '–'} · Depot ${fmt(P.equity, 0)} ${esc(P.currency || 'RT')}` +
+        (same ? `<br><span class="muted">Keine neuen Daten seit dem letzten Laden – der Bot speichert etwa alle 10 Minuten${S.ghToken ? '' : ' (ohne GitHub-Schlüssel kann GitHub bis zu 5 min alte Daten liefern)'}.</span>` : bot && lastBotUpdate ? '<br><span class="g">Neue Daten vom Bot geladen.</span>' : '');
+      out.classList.remove('flash'); void out.offsetWidth; out.classList.add('flash');
+      out.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+    if (bot) lastBotUpdate = bot.updated;
   } catch (e) {
     box.innerHTML = `<div class="card"><h2>Spielgeld-Depot</h2><p>${esc(e.message)}. Das Depot wird automatisch vom Scanner (GitHub Actions) geführt.</p></div>`;
   }
 }
+// ---------- Konter-Sicht (einen Schritt weiter denken) ----------
+function konterHtml(sym, r) {
+  try {
+    const kc = calibrateKonter(r.built, cfg(sym)), kn = konterNow(r.built), f = (v) => (v >= 0 ? '+' : '') + v.toFixed(2);
+    const row = (lab, s) => `<tr><td class="small">${esc(lab)}</td><td>${s.n}</td><td>${s.n ? Math.round(s.hitRate * 100) + ' %' : '–'}</td><td class="${s.grossR > 0 ? 'g' : 'r'}">${s.n ? f(s.grossR) + ' R' : '–'}</td><td class="${s.avgR > 0 ? 'g' : 'r'}">${s.n ? f(s.avgR) + ' R' : '–'}</td></tr>`;
+    return `<h3>🔁 Konter-Sicht (einen Schritt weiter)</h3>
+      ${kn ? `<p><b class="${kn.dir > 0 ? 'g' : 'r'}">${kn.dir > 0 ? 'LONG' : 'SHORT'}</b> – ${esc(kn.label)} nach „${esc(kn.srcLabel)}“${kn.barsAgo ? ' (vorige Kerze)' : ''}: Stop ${fmt(kn.stop)} (${kn.stopPct.toFixed(2)} %), Ziel ${fmt(kn.target)}, CRV ${kn.rr.toFixed(2)}</p>` : '<p class="muted small">Gerade kein Konter-Setup.</p>'}
+      <div class="tablewrap"><table><tr><th>Konter-Art (diese Aktie)</th><th>n</th><th>Treffer</th><th>vor Kosten</th><th>nach Kosten</th></tr>
+      ${Object.entries(KONTER_TYPES).map(([k, lab]) => row(lab, kc.byType[k])).join('')}${row('alle zusammen', kc.all)}</table></div>
+      <p class="muted small">Falle = Muster scheitert, die Einsteiger müssen raus → Gegenrichtung. Übertreibung = Bewegung ist schon gelaufen → Gegenrichtung. Zweite Welle = erst nach dem Rücksetzer einsteigen.</p>`;
+  } catch (e) { return ''; }
+}
+
 // ---------- Dauer-Test-Bot (daybot.yml) + Modi (mode.yml) ----------
 const nyDayOf = (ms) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(ms));
 function botCard(bot, P, modeNow, cfgModes, mem) {
@@ -439,9 +465,9 @@ function botCard(bot, P, modeNow, cfgModes, mem) {
   const live = ['läuft', 'wartet auf Börsenöffnung', 'Übergabe an zweiten Lauf'].includes(st);
   const dayTrades = (P.closed || []).filter((t) => nyDayOf(t.opened) === nyDay);
   const pl = dayTrades.reduce((a, t) => a + t.pnl, 0), c = (x) => (x > 0 ? 'g' : x < 0 ? 'r' : 'y');
-  const modes = cfgModes || { safe: { label: 'Safe (Standard)' }, moderat: { label: 'Leicht riskant' }, risiko: { label: 'High Risk' }, ultra: { label: 'Ultra High Risk' } };
+  const modes = cfgModes || { safe: { label: 'Safe (Standard)' }, moderat: { label: 'Leicht riskant' }, risiko: { label: 'High Risk' }, ultra: { label: 'Ultra High Risk' }, konter: { label: 'Konter (1 Schritt weiter)' } };
   const cur = modeNow || 'safe';
-  const btn = (k) => `<button data-mode="${k}" class="${k === cur ? 'on ' + (k === 'safe' ? 'g' : k === 'moderat' ? 'y' : 'r') : ''}">${k === 'ultra' ? '🎲 ' : ''}${esc(modes[k]?.label || k)}</button>`;
+  const btn = (k) => `<button data-mode="${k}" class="${k === cur ? 'on ' + (k === 'safe' ? 'g' : k === 'moderat' ? 'y' : 'r') : ''}">${k === 'ultra' ? '🎲 ' : k === 'konter' ? '🔁 ' : ''}${esc(modes[k]?.label || k)}</button>`;
   const tf = topFeatures(mem, 3, 5);
   const fRow = (r) => `<tr><td class="small">${esc(featureText(r.key))}</td><td>${r.n}</td><td>${Math.round(r.win * 100)} %</td><td class="${c(r.avg)}">${r.avg >= 0 ? '+' : ''}${r.avg.toFixed(2)} R</td></tr>`;
   const memHtml = mem && Object.keys(mem.f || {}).length ? `<details ${cur === 'ultra' ? 'open' : ''}><summary class="small">🧠 Gedächtnis: ${mem.seen?.length || 0} Trades gelernt, ${Object.keys(mem.f).length} Merkmale</summary>
@@ -464,10 +490,14 @@ function botCard(bot, P, modeNow, cfgModes, mem) {
     ${memHtml}
     ${stats ? `<h3>Ergebnis je Modus (gesamt)</h3><div class="tablewrap"><table><tr><th>Modus</th><th>Trades</th><th>Treffer</th><th>Ø</th><th>Summe</th></tr>${stats}</table></div>` : ''}
     ${bot ? `<details><summary class="small">Protokoll</summary><pre class="small" style="white-space:pre-wrap">${esc((bot.log || []).slice(-30).join('\n'))}</pre></details>` : ''}
-    <div class="row-btns"><button id="botReload">Aktualisieren</button></div></div>`;
+    <div class="row-btns"><button id="botReload">↻ Aktualisieren</button></div><div id="refreshOut" class="small" style="margin-top:6px"></div></div>`;
 }
 function bindBot(box, modeNow) {
-  box.querySelector('#botReload')?.addEventListener('click', loadPaper);
+  box.querySelector('#botReload')?.addEventListener('click', async (ev) => {
+    const b = ev.currentTarget; b.disabled = true; b.textContent = '⏳ Aktualisiere …';
+    const o = box.querySelector('#refreshOut'); if (o) o.innerHTML = '<span class="muted">Lade Bot-Stand, Depot und Modus von GitHub …</span>';
+    await loadPaper(true);
+  });
   const out = box.querySelector('#modeOut');
   box.querySelectorAll('[data-mode]').forEach((b) => (b.onclick = async () => {
     const k = b.dataset.mode;

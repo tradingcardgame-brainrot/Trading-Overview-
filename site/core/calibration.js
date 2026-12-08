@@ -49,14 +49,14 @@ export function makeSim(built, cfg = {}) {
   };
 }
 
-function stats(rs) {
+export function stats(rs) {
   const n = rs.length, k = rs.filter((x) => x.win).length, [p, lo, hi] = wilson(k, n);
   const avgR = n ? rs.reduce((s, x) => s + x.r, 0) / n : 0, avgCostR = n ? rs.reduce((s, x) => s + (x.costR || 0), 0) / n : 0;
   // grossR = Ergebnis VOR Spread/Gebühren, avgCostR = Kosten in R, stopPct = Ø Stop-Abstand in % vom Kurs
   return { n, hits: k, hitRate: p, ciLow: lo, ciHigh: hi, avgR, grossR: avgR + avgCostR, avgCostR, stopPct: n ? rs.reduce((s, x) => s + (x.riskPct || 0), 0) / n : 0 };
 }
 
-function walk(n, warm, sim, dirAt) {
+export function walk(n, warm, sim, dirAt) {
   const out = [];
   let t = warm;
   while (t < n - 1) {
