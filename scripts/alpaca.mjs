@@ -108,7 +108,7 @@ export async function latestPrice(sym) {
 export async function news(symbols, startIso, endIso = null, maxPages = 400) {
   const out = []; let token = null, pages = 0;
   do {
-    const params = new URLSearchParams({ symbols: symbols.map((x) => x.replace('-', '.')).join(','), start: startIso, limit: '50', sort: 'asc', ...(endIso ? { end: endIso } : {}), ...(token ? { page_token: token } : {}) });
+    const params = new URLSearchParams({ ...(symbols.length ? { symbols: symbols.map((x) => x.replace('-', '.')).join(',') } : {}), start: startIso, limit: '50', sort: 'asc', ...(endIso ? { end: endIso } : {}), ...(token ? { page_token: token } : {}) });
     let js = null;
     for (let a = 0; a < 4; a++) {
       astats.requests++;

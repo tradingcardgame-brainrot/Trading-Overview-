@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'safe = Standard, moderat = leicht riskant, risiko = High Risk, ultra = Ultra High Risk (lernt), konter = 1 Schritt weiter'
+        description: 'safe = Standard, moderat = leicht riskant, risiko = High Risk, ultra = Ultra High Risk (lernt), konter = 1 Schritt weiter, swing = bis 1 Woche halten'
         type: choice
-        options: [safe, moderat, risiko, ultra, konter]
+        options: [safe, moderat, risiko, ultra, konter, swing]
         default: safe
 
 permissions:

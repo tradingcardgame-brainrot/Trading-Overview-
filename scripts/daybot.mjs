@@ -14,6 +14,7 @@ import { tradeEventsText } from './events.mjs';
 import * as tg from './notify.mjs';
 import { settingsFor, readMode } from './modes.mjs';
 import { newMemory, learn, decide, topFeatures, featureText } from '../site/core/learn.js';
+import { swingScan, newsBrake, rsi2Exits } from './swingbot.mjs';
 
 const D = 'site/data', PAPER = `${D}/paper.json`, BOT = `${D}/bot.json`, MEM = `${D}/memory.json`;
 const CYCLE = (+process.env.SESSION_CYCLE_SEC || 300) * 1000;
@@ -126,7 +127,27 @@ while (true) {
   try {
     if (state.open.length) await settle(state, S, log, now);
     doLearn();
-    if (m >= OPEN + 6 && now - lastScan > (S.session_scan_every_min ?? 60) * 60e3) { // erst ab 9:36 NY: erste Kerzen abwarten
+    if (S.swing) { // ---- Swing: 1× täglich Tageskerzen prüfen, Einstieg in den ersten 90 min, News-Notbremse, RSI(2)-Ausstieg ----
+      if (m >= OPEN + 6 && bot.swingDay !== today) {
+        bot.swingCands = await swingScan(universe, S, log, now); bot.swingDay = today;
+        bot.candidates = bot.swingCands.map((x) => ({ symbol: x.symbol, direction: x.direction, score: x.score }));
+        bot.evals = bot.swingCands.map((x) => ({ symbol: x.symbol, score: Math.round(x.score), avgR: null, n: 0, rr: x.plan.rr, lev: x.bestLev,
+          why: `${x.swing.label} ${x.direction > 0 ? 'Long' : 'Short'}, Stop ${x.swing.plan.stopPct.toFixed(1)} %, ${x.bestLev}x${x.swing.news ? `, News ${x.swing.news > 0 ? '+' : ''}${x.swing.news}` : ''}` }));
+        bot.evalsAt = now;
+      }
+      if (bot.swingCands?.length && m < OPEN + 90) {
+        const fresh = [];
+        for (const x of bot.swingCands) { try { const { bars } = await chart(x.symbol, '5m', '5d'); const p = bars.c[bars.c.length - 1];
+          // Preis seit dem Scan zu weit gelaufen (> 0,5 ATR) -> auslassen; sonst Plan mit aktuellem Preis
+          if (Math.abs(p - x.price) <= 0.5 * x.atr) fresh.push({ ...x, price: p }); } catch {} }
+        const n0 = state.open.length;
+        openTrades(state, fresh, S, log, now, mem);
+        for (const t of state.open.slice(n0)) { const c = bot.swingCands.find((y) => y.symbol === t.symbol); if (c) bot.evals.find((e) => e.symbol === t.symbol).why = 'offen – ' + c.swing.label; }
+        bot.swingCands = bot.swingCands.filter((x) => !state.open.some((t) => t.symbol === x.symbol));
+      }
+      if (S.news_brake !== false && round % 6 === 0) await newsBrake(state, S, settleAt, log, now);
+      if (m >= CLOSE - 10 && bot.rsi2Checked !== today) { bot.rsi2Checked = today; await rsi2Exits(state, S, settleAt, log, now); }
+    } else if (m >= OPEN + 6 && now - lastScan > (S.session_scan_every_min ?? 60) * 60e3) { // erst ab 9:36 NY: erste Kerzen abwarten
       const out = await scan(universe, S, log);
       if (out.marketClosed) {
         if (m > OPEN + 25) { log('US-Börse heute geschlossen (Feiertag?) – Bot beendet.'); closedDay = true; break; }
@@ -139,7 +160,7 @@ while (true) {
     }
     const regime = bot.candidates.length ? await getRegime(() => {}) : null;
     if (regime) bot.regime = { label: regime.label, v: regime.v, dir: regime.dir };
-    if (m < CLOSE - 20) { // in den letzten 20 min keine neuen Daytrades mehr
+    if (!S.swing && m < CLOSE - 20) { // in den letzten 20 min keine neuen Daytrades mehr
       const evals = [];
       for (const c of bot.candidates) { try { const e = await evaluate(c, regime); if (e) evals.push(e); } catch (e) { log(`${c.symbol}: ${e.message}`); } }
       const n0 = state.open.length;
@@ -164,10 +185,11 @@ while (true) {
 
 // ---------- 3) Börsenschluss: alles glattstellen, Tagesbilanz ----------
 const before = snap();
-if (!closedDay) await sleep((+process.env.DAYBOT_CLOSE_WAIT_SEC || 90) * 1000); // letzte Kerzen abwarten
+if (!closedDay && !S.swing) await sleep((+process.env.DAYBOT_CLOSE_WAIT_SEC || 90) * 1000); // letzte Kerzen abwarten
 await settle(state, S, log, Date.now());
 doLearn();
 for (const tr of [...state.open]) {
+  if (tr.swing) continue; // Swing-Positionen bleiben über Nacht offen
   try {
     const { bars } = await chart(tr.symbol, '5m', '5d');
     state.closed.push(settleAt(tr, bars.c[bars.t.length - 1], 'Handelsschluss', Date.now(), S));
@@ -185,6 +207,7 @@ log(`Handelstag beendet: ${day.length} Trades, ${pl >= 0 ? '+' : ''}${pl.toFixed
 save(true);
 if (!closedDay) await tg.send(`🏁 <b>Test-Bot: Handelstag beendet</b> (Modus ${tg.esc(S.mode_label)})\n${day.length} Trades · ${wins} Gewinner · Ø ${avgR >= 0 ? '+' : ''}${avgR.toFixed(2)} R · ${pl >= 0 ? '+' : ''}${tg.f(pl, 0)} ${state.currency}\n` +
   `Depot ${tg.f(state.equity, 0)} ${state.currency} (insgesamt ${state.closed.length} Trades)` +
+  (state.open.some((t) => t.swing) ? `\n📌 Über Nacht gehalten: ${state.open.filter((t) => t.swing).map((t) => `${tg.esc(t.symbol)} ${t.side === 'long' ? 'L' : 'S'} (${tg.esc(t.swing.label)}, bis ${new Date(t.swing.expires).toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' })})`).join(', ')}` : '') +
   (() => { const tf = topFeatures(mem, 5, 3); return tf.best.length ? `\n🧠 Gelernt – läuft gut: ${tf.best.map((r) => `${tg.esc(featureText(r.key))} (${r.avg >= 0 ? '+' : ''}${r.avg.toFixed(2)} R, n=${r.n})`).join(' · ')}` +
     (tf.worst.length ? `\nläuft schlecht: ${tf.worst.map((r) => `${tg.esc(featureText(r.key))} (${r.avg.toFixed(2)} R, n=${r.n})`).join(' · ')}` : '') : ''; })() +
   (day.length ? '\n' + day.map((t) => `${t.pnl >= 0 ? '✅' : '❌'} ${tg.esc(t.symbol)} ${t.side === 'long' ? 'L' : 'S'} ${t.leverage}x [${tg.esc(S0.modes?.[t.mode]?.label || 'Safe')}]: ${t.r >= 0 ? '+' : ''}${t.r.toFixed(2)} R (${tg.esc(t.exit_reason)})`).join('\n') : ''));

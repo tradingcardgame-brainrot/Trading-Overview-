@@ -5,6 +5,7 @@ import { chart } from './yahoo.mjs';
 import { sessions } from '../site/core/indicators.js';
 import { manageStop } from '../site/core/manage.js';
 import { decide, features } from '../site/core/learn.js';
+import { closeAfterTradingDays } from './swingbot.mjs';
 
 const BAR = 5 * 60e3;
 
@@ -38,15 +39,21 @@ export function evaluate(tr, bars, now, S) {
   const firstFull = Math.floor(tr.opened / BAR) * BAR + BAR; // erst Kerzen NACH dem Einstieg zählen
   let last = k, stop = tr.stop, best = tr.entry;
   const manage = S.paper_manage !== false && tr.atr > 0;
+  const sw = tr.swing;
   for (let u = k + 1; u < bars.t.length; u++) {
-    if (sess[u] !== sess[k]) return settleAt(tr, bars.c[last], 'Handelsschluss', bars.t[last] + BAR, S);
+    if (sess[u] !== sess[u - 1] && u > k) { // neuer Handelstag
+      if (!sw) return settleAt(tr, bars.c[last], 'Handelsschluss', bars.t[last] + BAR, S);
+      if ((bars.o[u] - tr.ko) * d <= 0) return settleAt(tr, tr.ko, 'Knock-out (Übernacht-Lücke)', bars.t[u], S);
+      if ((bars.o[u] - stop) * d <= 0) return settleAt(tr, bars.o[u], 'Stop (Übernacht-Lücke)', bars.t[u], S);
+    }
     if (bars.t[u] < firstFull) continue;
+    if (sw && bars.t[u] >= sw.expires) return settleAt(tr, bars.c[last], 'Zeit (5 Handelstage)', sw.expires, S);
     last = u;
-    if (tr.max_hold_min && bars.t[u] >= tr.opened + tr.max_hold_min * 60e3) return settleAt(tr, bars.o[u], 'Haltedauer', bars.t[u], S);
+    if (!sw && tr.max_hold_min && bars.t[u] >= tr.opened + tr.max_hold_min * 60e3) return settleAt(tr, bars.o[u], 'Haltedauer', bars.t[u], S);
     const lo = bars.l[u], hi = bars.h[u];
     const hitKo = d > 0 ? lo <= tr.ko : hi >= tr.ko;
     const hitStop = d > 0 ? lo <= stop : hi >= stop;
-    const hitTgt = d > 0 ? hi >= tr.target : lo <= tr.target;
+    const hitTgt = tr.target != null && (d > 0 ? hi >= tr.target : lo <= tr.target);
     if (hitKo && !hitStop) return settleAt(tr, tr.ko, 'Knock-out', bars.t[u], S);
     if (hitStop) return settleAt(tr, stop, stop === tr.stop ? 'Stop' : 'Stop (nachgezogen)', bars.t[u], S);
     if (hitTgt) return settleAt(tr, tr.target, 'Ziel', bars.t[u], S);
@@ -55,6 +62,7 @@ export function evaluate(tr, bars, now, S) {
       stop = manageStop({ side: tr.side, entry: tr.entry, stop0: tr.stop, stop, best }, tr.atr).stop;
     }
   }
+  if (sw) { if (now >= sw.expires) return settleAt(tr, bars.c[last], 'Zeit (5 Handelstage)', sw.expires, S); return null; }
   if (now - bars.t[last] > 45 * 60e3) return settleAt(tr, bars.c[last], 'Handelsschluss', bars.t[last] + BAR, S);
   return null; // läuft noch
 }
@@ -126,7 +134,10 @@ export function openTrades(state, top, S, log = console.log, now = Date.now(), m
     if (S.max_trades_day && tradesToday >= S.max_trades_day) { log(`Tageslimit ${S.max_trades_day} Trades erreicht`); break; }
     if (openSyms.has(x.symbol)) continue;
     let L, d, entry = x.price, stop, target;
-    if (S.konter) { // Konter-Modus: Richtung, Stop und Ziel kommen aus dem Konter-Signal
+    if (S.swing) { // Swing-Modus: Plan aus Tageskerzen (weiter Stop, Hebel mit KO ≥ 1,5 × Stop-Abstand)
+      if (!x.swing) continue;
+      d = x.direction; stop = x.swing.plan.stop; target = x.swing.plan.target; L = Math.min(x.swing.plan.L, S.max_leverage);
+    } else if (S.konter) { // Konter-Modus: Richtung, Stop und Ziel kommen aus dem Konter-Signal
       if (whyNotKonter(x, S)) continue;
       d = x.konter.dir; stop = x.konter.stop; target = x.konter.target; L = konterLev(x.konter.stopPct, S.max_leverage);
     } else {
@@ -144,6 +155,7 @@ export function openTrades(state, top, S, log = console.log, now = Date.now(), m
       max_hold_min: S.max_hold_min || null, atr: x.atr || null, mode: S.mode_name || 'safe',
       features: S.konter ? [...features({ ...x, direction: d }, now), `konter:${x.konter.type}`] : features(x, now),
       konter: S.konter ? { type: x.konter.type, src: x.konter.src } : undefined,
+      swing: S.swing ? { type: x.swing.type, label: x.swing.label, expires: closeAfterTradingDays(S.swing_hold_days ?? 5, now), news: x.swing.news } : undefined,
       decision: dec.has(x.symbol) ? { sig: +dec.get(x.symbol).sig.toFixed(3), exp: +dec.get(x.symbol).exp.toFixed(3), total: +dec.get(x.symbol).total.toFixed(3) } : null };
     state.open.push(tr); openSyms.add(x.symbol); committed += amount; tradesToday++;
     log(`Eröffnet [${S.mode_label || 'Safe'}] ${x.symbol} ${tr.side} ${L}x${tr.decision ? ` (Signal ${tr.decision.sig.toFixed(2)} + Erfahrung ${tr.decision.exp >= 0 ? '+' : ''}${tr.decision.exp.toFixed(2)})` : ''}: Einsatz ${amount.toFixed(0)} ${state.currency}, Stop ${stop.toFixed(2)}, Ziel ${target.toFixed(2)}`);

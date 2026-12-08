@@ -407,9 +407,9 @@ async function loadPaper(manual = false) {
     let peak = start, mdd = 0; for (const pt of P.curve || []) { peak = Math.max(peak, pt.equity); mdd = Math.max(mdd, (peak - pt.equity) / peak); }
     const c = (x) => (x > 0 ? 'g' : x < 0 ? 'r' : 'y');
     const cur = P.currency || 'RT';
-    const openRows = (P.open || []).map((t) => `<tr><td><b>${esc(t.symbol)}</b> ${t.side === 'long' ? 'LONG' : 'SHORT'} ${t.leverage}x</td><td>${new Date(t.opened).toLocaleString('de-DE')}</td>
-      <td>${fmt(t.entry)}</td><td class="r">${fmt(t.stop)}</td><td class="g">${fmt(t.target)}</td><td>${fmt(t.amount, 0)} ${cur}</td></tr>`).join('');
-    const mTag = { safe: ['S', 'g'], moderat: ['M', 'y'], risiko: ['H', 'r'], ultra: ['U', 'r'], konter: ['K', 'y'] };
+    const openRows = (P.open || []).map((t) => `<tr><td><b>${esc(t.symbol)}</b> ${t.side === 'long' ? 'LONG' : 'SHORT'} ${t.leverage}x</td><td>${new Date(t.opened).toLocaleString('de-DE')}${t.swing ? `<div class="small muted">📅 ${esc(t.swing.label)} – hält bis ${new Date(t.swing.expires).toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' })}</div>` : ''}</td>
+      <td>${fmt(t.entry)}</td><td class="r">${fmt(t.stop)}</td><td class="g">${t.target != null ? fmt(t.target) : 'SMA5'}</td><td>${fmt(t.amount, 0)} ${cur}</td></tr>`).join('');
+    const mTag = { safe: ['S', 'g'], moderat: ['M', 'y'], risiko: ['H', 'r'], ultra: ['U', 'r'], konter: ['K', 'y'], swing: ['W', 'g'] };
     const closedRows = closed.slice(-60).reverse().map((t) => `<tr><td><b>${esc(t.symbol)}</b> ${t.side === 'long' ? 'L' : 'S'} ${t.leverage}x <span class="${(mTag[t.mode || 'safe'] || mTag.safe)[1]} small" title="Modus">${(mTag[t.mode || 'safe'] || mTag.safe)[0]}</span></td>
       <td>${new Date(t.opened).toLocaleDateString('de-DE')}</td><td>${esc(t.exit_reason)}</td>
       <td class="${c(t.r)}">${t.r >= 0 ? '+' : ''}${t.r.toFixed(2)} R</td><td class="${c(t.pnl)}">${t.pnl >= 0 ? '+' : ''}${fmt(t.pnl, 0)} ${cur}</td></tr>`).join('');
@@ -465,9 +465,9 @@ function botCard(bot, P, modeNow, cfgModes, mem) {
   const live = ['läuft', 'wartet auf Börsenöffnung', 'Übergabe an zweiten Lauf'].includes(st);
   const dayTrades = (P.closed || []).filter((t) => nyDayOf(t.opened) === nyDay);
   const pl = dayTrades.reduce((a, t) => a + t.pnl, 0), c = (x) => (x > 0 ? 'g' : x < 0 ? 'r' : 'y');
-  const modes = cfgModes || { safe: { label: 'Safe (Standard)' }, moderat: { label: 'Leicht riskant' }, risiko: { label: 'High Risk' }, ultra: { label: 'Ultra High Risk' }, konter: { label: 'Konter (1 Schritt weiter)' } };
+  const modes = cfgModes || { safe: { label: 'Safe (Standard)' }, moderat: { label: 'Leicht riskant' }, risiko: { label: 'High Risk' }, ultra: { label: 'Ultra High Risk' }, konter: { label: 'Konter (1 Schritt weiter)' }, swing: { label: 'Swing (bis 1 Woche)' } };
   const cur = modeNow || 'safe';
-  const btn = (k) => `<button data-mode="${k}" class="${k === cur ? 'on ' + (k === 'safe' ? 'g' : k === 'moderat' ? 'y' : 'r') : ''}">${k === 'ultra' ? '🎲 ' : k === 'konter' ? '🔁 ' : ''}${esc(modes[k]?.label || k)}</button>`;
+  const btn = (k) => `<button data-mode="${k}" class="${k === cur ? 'on ' + (k === 'safe' ? 'g' : k === 'moderat' ? 'y' : 'r') : ''}">${k === 'ultra' ? '🎲 ' : k === 'konter' ? '🔁 ' : k === 'swing' ? '📅 ' : ''}${esc(modes[k]?.label || k)}</button>`;
   const tf = topFeatures(mem, 3, 5);
   const fRow = (r) => `<tr><td class="small">${esc(featureText(r.key))}</td><td>${r.n}</td><td>${Math.round(r.win * 100)} %</td><td class="${c(r.avg)}">${r.avg >= 0 ? '+' : ''}${r.avg.toFixed(2)} R</td></tr>`;
   const memHtml = mem && Object.keys(mem.f || {}).length ? `<details ${cur === 'ultra' ? 'open' : ''}><summary class="small">🧠 Gedächtnis: ${mem.seen?.length || 0} Trades gelernt, ${Object.keys(mem.f).length} Merkmale</summary>
