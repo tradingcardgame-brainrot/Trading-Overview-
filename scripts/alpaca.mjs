@@ -103,3 +103,24 @@ export async function latestPrice(sym) {
   const tr = js.trades?.[as];
   return tr ? { p: tr.p, t: Date.parse(tr.t) } : null;
 }
+
+/** Nachrichten (Alpaca/Benzinga) für Symbole im Zeitraum. -> [{t, headline, symbols, source}] */
+export async function news(symbols, startIso, endIso = null, maxPages = 400) {
+  const out = []; let token = null, pages = 0;
+  do {
+    const params = new URLSearchParams({ symbols: symbols.map((x) => x.replace('-', '.')).join(','), start: startIso, limit: '50', sort: 'asc', ...(endIso ? { end: endIso } : {}), ...(token ? { page_token: token } : {}) });
+    let js = null;
+    for (let a = 0; a < 4; a++) {
+      astats.requests++;
+      const r = await fetch(`https://data.alpaca.markets/v1beta1/news?${params}`, { headers: { 'APCA-API-KEY-ID': KEY, 'APCA-API-SECRET-KEY': SECRET }, signal: AbortSignal.timeout(30000) });
+      if (r.status === 429) { await sleep(3000 * (a + 1)); continue; }
+      const txt = await r.text();
+      if (!r.ok) throw Object.assign(new Error(`Alpaca News HTTP ${r.status}: ${txt.slice(0, 160)}`), { status: r.status });
+      js = JSON.parse(txt); break;
+    }
+    if (!js) throw new Error('Alpaca News: zu viele Anfragen');
+    for (const x of js.news || []) out.push({ t: Date.parse(x.created_at), headline: x.headline, symbols: (x.symbols || []).map((s) => s.replace('.', '-')), source: x.source });
+    token = js.next_page_token; pages++;
+  } while (token && pages < maxPages);
+  return out;
+}

@@ -12,7 +12,7 @@ on:
       mode:
         description: 'scan = Scanner + Depot, settle = nur abrechnen, site = nur Website neu bauen, report = Wochenbericht'
         type: choice
-        options: [scan, settle, site, notify-test, report, research]
+        options: [scan, settle, site, notify-test, report, research, research-swing]
         default: scan
       symbols:
         description: 'Optional: Aktien für verzögerte Kurs-Schnappschüsse + Fundamentaldaten (z. B. AAPL, NVDA)'
@@ -30,6 +30,7 @@ on:
       - 'site/data/bot.json'
       - 'site/data/memory.json'
       - 'site/data/research.json'
+      - 'site/data/research-swing.json'
       - 'site/data/earnings.json'
       - 'site/data/status.json'
       - 'site/data/fundamentals/**'
