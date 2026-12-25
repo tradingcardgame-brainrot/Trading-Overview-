@@ -1,1 +1,1 @@
-{"created":1798214379165,"durationS":1,"marketClosed":true,"funnel":{"universe":530,"stage1Pass":0,"stage2":0,"rejects":{"Markt geschlossen":530}},"errors":0,"settings":{"spread_pct":1,"leverage":10},"top":[],"source":"alpaca","error":null,"checked":0}
+{"created":1798226228277,"durationS":0,"marketClosed":true,"funnel":{"universe":530,"stage1Pass":0,"stage2":0,"rejects":{"Markt geschlossen":530}},"errors":0,"settings":{"spread_pct":1,"leverage":10},"top":[],"source":"alpaca","error":null,"checked":0}
